@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}Second factor &middot; ZTAP{% endblock %}
+{% block chrome %}{% endblock %}
+
+{% block body %}
+<div class="center-page">
+  <div class="narrow">
+    <div style="text-align:center; margin-bottom:22px;">
+      <div class="brand" style="font-size:20px;">ZT<span>AP</span></div>
+      <div style="color:var(--muted); font-size:12.5px; margin-top:4px;">
+        Step-up authentication required for this resource
+      </div>
+    </div>
+
+    <div class="card">
+      {% if error %}<div class="alert" style="margin-bottom:14px;">{{ error }}</div>{% endif %}
+
+      <div style="margin-bottom:14px; font-size:13px;">
+        Signed in as <strong>{{ user.display_name }}</strong>
+        (<span class="mono">{{ user.username }}</span>).
+      </div>
+
+      {% if not enrolled %}
+        <div class="alert">
+          No second factor is enrolled for this account, so this challenge cannot
+          be satisfied. Resources requiring MFA stay closed &mdash; which is the
+          policy working as intended, not a bug.
+        </div>
+        <div style="margin-top:14px;">
+          <a href="/_ztap/dashboard"><button type="button" class="ghost">Back to dashboard</button></a>
+        </div>
+      {% else %}
+        <form class="stack" method="post" action="/mfa">
+          <input type="hidden" name="next" value="{{ next }}">
+          <div>
+            <label for="code">6-digit TOTP code</label>
+            <input id="code" name="code" type="text" inputmode="numeric" pattern="[0-9 ]*"
+                   maxlength="7" autocomplete="one-time-code" autofocus required
+                   class="mono" style="font-size:20px; letter-spacing:5px; text-align:center;">
+          </div>
+          {% if hint_code %}
+            <div class="note">
+              Lab shortcut &mdash; current expected code:
+              <strong class="mono" style="color:var(--accent); font-size:15px;">{{ hint_code }}</strong><br>
+              Set <span class="mono">ZTAP_REVEAL_TOTP=0</span> to hide this and use a real
+              authenticator app instead.
+            </div>
+          {% endif %}
+          <button type="submit">Verify</button>
+        </form>
+      {% endif %}
+    </div>
+  </div>
+</div>
+{% endblock %}

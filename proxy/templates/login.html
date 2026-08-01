@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block title %}Sign in &middot; ZTAP{% endblock %}
+{% block chrome %}{% endblock %}
+
+{% block body %}
+<div class="center-page">
+  <div class="narrow">
+    <div style="text-align:center; margin-bottom:22px;">
+      <div class="brand" style="font-size:20px;">ZT<span>AP</span></div>
+      <div style="color:var(--muted); font-size:12.5px; margin-top:4px;">
+        Zero Trust Access Proxy &middot; every request is authorized individually
+      </div>
+    </div>
+
+    <div class="card">
+      {% if error %}<div class="alert" style="margin-bottom:14px;">{{ error }}</div>{% endif %}
+
+      <form class="stack" method="post" action="/login">
+        <input type="hidden" name="next" value="{{ next }}">
+
+        <div>
+          <label for="username">Username</label>
+          <input id="username" name="username" type="text" autocomplete="username" autofocus required>
+        </div>
+
+        <div>
+          <label for="password">Password</label>
+          <input id="password" name="password" type="password" autocomplete="current-password" required>
+        </div>
+
+        <hr style="border:none; border-top:1px solid var(--border); margin:4px 0;">
+        <div class="note">
+          Lab controls. In production these come from the MDM agent and the real
+          socket address &mdash; a client can never assert them itself.
+        </div>
+
+        <div>
+          <label for="device_id">Device presented</label>
+          <select id="device_id" name="device_id">
+            <option value="">-- unregistered device --</option>
+            {% for d in devices %}
+              <option value="{{ d.device_id }}" {% if d.device_id == selected_device %}selected{% endif %}>
+                {{ d.device_id }} &mdash; {{ d.label }}
+              </option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div>
+          <label for="lab_ip">Simulated source address</label>
+          <input id="lab_ip" name="lab_ip" type="text" value="{{ lab_ip }}"
+                 placeholder="e.g. 10.13.13.7 (on VPN) or 41.92.14.3 (internet)">
+          <div style="color:var(--muted); font-size:11.5px; margin-top:5px;">
+            Trusted ranges: {{ vpn_cidrs|join(', ') }}. Being inside them only
+            lowers the risk score &mdash; it never grants access on its own.
+          </div>
+        </div>
+
+        <button type="submit">Sign in</button>
+      </form>
+    </div>
+  </div>
+</div>
+{% endblock %}

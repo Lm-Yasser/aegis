@@ -1,0 +1,147 @@
+# =============================================================================
+# Zero Trust access policy
+# -----------------------------------------------------------------------------
+# Evaluation order enforced by the engine:
+#   1. default deny
+#   2. explicit `deny` beats any `allow`
+#   3. an `allow` only grants access when every `require` condition is met
+#   4. if the only unmet condition is `mfa`, the proxy challenges (step-up)
+#
+# Nothing here grants access based on network position. Being on the VPN only
+# lowers the risk score; it is never sufficient by itself.
+# =============================================================================
+version: 1
+default_effect: deny
+
+resources:
+  intranet:
+    # Overridden to the container name under Docker Compose.
+    upstream: "${INTRANET_UPSTREAM:-http://127.0.0.1:9001}"
+    path_prefix: /intranet
+    hosts: [intranet.lab.local]
+    sensitivity: low
+    description: Company intranet - announcements and directory
+
+  files:
+    upstream: "${FILES_UPSTREAM:-http://127.0.0.1:9002}"
+    path_prefix: /files
+    hosts: [files.lab.local]
+    sensitivity: high
+    description: Internal document store containing customer data
+
+  admin:
+    upstream: "${ADMIN_UPSTREAM:-http://127.0.0.1:9003}"
+    path_prefix: /admin
+    hosts: [admin.lab.local]
+    sensitivity: critical
+    description: Infrastructure administration console
+
+rules:
+  # ---------------------------------------------------------------------------
+  # Hard denies. Evaluated first in effect because deny short-circuits.
+  # ---------------------------------------------------------------------------
+  - id: contractors-never-admin
+    description: Contractors are structurally barred from the admin console
+    effect: deny
+    resources: [admin]
+    subjects:
+      groups: [contractors]
+
+  - id: quarantine-compromised-devices
+    description: A device quarantined by incident response loses all access
+    effect: deny
+    resources: ["*"]
+    subjects:
+      any: true
+    # `when` makes this deny conditional: it only fires for devices flagged
+    # `quarantined: true` in devices.yaml. Flip that flag and every session on
+    # that endpoint is cut off on its next request, no restart required.
+    when:
+      device:
+        quarantined: true
+
+  # ---------------------------------------------------------------------------
+  # Intranet - lowest sensitivity. Password alone is enough, but posture still
+  # counts and the risk ceiling is generous rather than absent.
+  # ---------------------------------------------------------------------------
+  - id: employees-read-intranet
+    description: Employees may browse the intranet from any network
+    effect: allow
+    resources: [intranet]
+    subjects:
+      groups: [employees, platform-admins, contractors]
+    methods: [GET, HEAD]
+    require:
+      authenticated: true
+      mfa: false
+      max_risk: 70
+
+  - id: employees-post-intranet
+    description: Posting to the intranet requires a verified second factor
+    effect: allow
+    resources: [intranet]
+    subjects:
+      groups: [employees, platform-admins]
+    methods: [POST, PUT, PATCH, DELETE]
+    require:
+      authenticated: true
+      mfa: true
+      max_risk: 50
+
+  # ---------------------------------------------------------------------------
+  # File store - holds customer data, so a managed and encrypted device is
+  # mandatory and the risk ceiling tightens.
+  # ---------------------------------------------------------------------------
+  - id: employees-read-files
+    description: Employees may read documents from a managed, encrypted device
+    effect: allow
+    resources: [files]
+    subjects:
+      groups: [employees, platform-admins]
+    methods: [GET, HEAD]
+    require:
+      authenticated: true
+      mfa: true
+      max_risk: 45
+      device:
+        known: true
+        managed: true
+        disk_encryption: true
+
+  - id: records-team-write-files
+    description: Only the records team may modify documents
+    effect: allow
+    resources: [files]
+    subjects:
+      groups: [records-team]
+    methods: [POST, PUT, PATCH, DELETE]
+    require:
+      authenticated: true
+      mfa: true
+      mfa_max_age: 900
+      max_risk: 35
+      device:
+        compliant: true
+
+  # ---------------------------------------------------------------------------
+  # Admin console - the crown jewels. Fully compliant device, fresh MFA, low
+  # risk, VPN transport and business hours. All of it, every request.
+  # ---------------------------------------------------------------------------
+  - id: platform-admins-console
+    description: Platform admins get the console under strict conditions
+    effect: allow
+    resources: [admin]
+    subjects:
+      groups: [platform-admins]
+    methods: ["*"]
+    require:
+      authenticated: true
+      mfa: true
+      mfa_max_age: 600
+      max_risk: 25
+      device:
+        compliant: true
+      network: [vpn]
+      # No overnight administration. Widen with ZTAP_ADMIN_HOURS when you need
+      # to exercise the allow path outside the default window.
+      hours: "${ZTAP_ADMIN_HOURS:-07:00-20:00}"

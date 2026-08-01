@@ -1,0 +1,179 @@
+{% extends "base.html" %}
+{% block title %}Dashboard &middot; ZTAP{% endblock %}
+
+{% block body %}
+<div class="wrap grid" style="gap:18px;">
+
+  <div class="grid cols-4">
+    <div class="card tile"><div class="n">{{ stats.allowed }}</div><div class="l">Allowed</div></div>
+    <div class="card tile"><div class="n" style="color:var(--bad);">{{ stats.denied }}</div><div class="l">Denied</div></div>
+    <div class="card tile"><div class="n" style="color:var(--warn);">{{ stats.step_up }}</div><div class="l">Step-up</div></div>
+    <div class="card tile"><div class="n">{{ risk.score }}</div><div class="l">Current risk</div></div>
+  </div>
+
+  <div class="grid cols-2">
+    <!-- Identity & context ------------------------------------------------->
+    <div class="card">
+      <h2>Session context</h2>
+      <div class="sub">Re-evaluated on every single request.</div>
+      <dl class="kv">
+        <dt>Subject</dt>
+        <dd class="mono">{{ user.username if user else 'anonymous' }}
+          {% if user %}<span style="color:var(--muted);">&mdash; {{ user.display_name }}</span>{% endif %}
+        </dd>
+        <dt>Groups</dt><dd class="mono">{{ ctx.groups|join(', ') or '-' }}</dd>
+        <dt>Auth methods</dt>
+        <dd class="mono">{{ session.amr|join(' + ') if session else '-' }}
+          {% if session and not session.mfa_satisfied %}
+            <span class="badge medium" style="margin-left:6px;">no MFA</span>
+          {% endif %}
+        </dd>
+        <dt>Source</dt>
+        <dd class="mono">{{ ctx.client_ip or 'unknown' }}
+          {% if ctx.on_vpn %}<span class="badge low">VPN</span>
+          {% else %}<span class="badge neutral">off-VPN</span>{% endif %}
+        </dd>
+        <dt>Session age</dt>
+        <dd class="mono">{{ '%.0f'|format(session.age_seconds) if session else '-' }}s</dd>
+        {% if session and session.seen_ips|length > 1 %}
+          <dt>Seen from</dt>
+          <dd class="mono" style="color:var(--bad);">{{ session.seen_ips|join(', ') }}</dd>
+        {% endif %}
+      </dl>
+    </div>
+
+    <!-- Device posture ------------------------------------------------------>
+    <div class="card">
+      <h2>Device posture</h2>
+      <div class="sub">Attested by the inventory, never self-reported by the client.</div>
+      <dl class="kv">
+        <dt>Device</dt><dd class="mono">{{ posture.device_id }}</dd>
+        <dt>Label</dt><dd>{{ posture.label }}</dd>
+        <dt>OS</dt><dd class="mono">{{ posture.os }}</dd>
+        <dt>Registered</dt>
+        <dd>{% if posture.known %}<span class="badge low">yes</span>
+            {% else %}<span class="badge critical">unknown device</span>{% endif %}</dd>
+        <dt>Controls</dt>
+        <dd>
+          {% for c, ok in [('managed', posture.managed), ('encrypted', posture.disk_encryption),
+                            ('patched', posture.patched), ('edr', posture.edr)] %}
+            <span class="badge {{ 'low' if ok else 'high' }}">{{ c }}</span>
+          {% endfor %}
+          {% if posture.quarantined %}<span class="badge critical">quarantined</span>{% endif %}
+        </dd>
+      </dl>
+    </div>
+  </div>
+
+  <!-- Risk breakdown --------------------------------------------------------->
+  <div class="card">
+    <h2>Risk score &mdash; <span class="badge {{ risk.band }}">{{ risk.band }} {{ risk.score }}/100</span></h2>
+    <div class="sub">Continuous evaluation: this is recomputed per request, not cached from login.</div>
+    <div class="meter" style="margin-bottom:14px;">
+      <i style="width: {{ risk.score }}%; background: {{
+        'var(--ok)' if risk.band == 'low' else
+        'var(--warn)' if risk.band == 'medium' else
+        'var(--bad)' if risk.band == 'high' else 'var(--crit)' }};"></i>
+    </div>
+    {% if risk.signals %}
+      <table>
+        <thead><tr><th style="width:190px;">Signal</th><th style="width:60px;">Weight</th><th>Detail</th></tr></thead>
+        <tbody>
+          {% for s in risk.signals %}
+            <tr>
+              <td class="mono">{{ s.name }}</td>
+              <td class="mono">+{{ s.weight }}</td>
+              <td style="color:var(--muted);">{{ s.detail }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    {% else %}
+      <div style="color:var(--muted);">No risk signals. Clean context.</div>
+    {% endif %}
+  </div>
+
+  <!-- Resource access -------------------------------------------------------->
+  <div class="card">
+    <h2>Resource access, right now</h2>
+    <div class="sub">What policy would decide for a GET to each resource in your current context.</div>
+    <table>
+      <thead>
+        <tr><th>Resource</th><th>Sensitivity</th><th>Decision</th><th>Reason / missing</th><th></th></tr>
+      </thead>
+      <tbody>
+        {% for row in access_rows %}
+          <tr>
+            <td><span class="mono">{{ row.resource.id }}</span><br>
+                <span style="color:var(--muted); font-size:12px;">{{ row.resource.description }}</span></td>
+            <td><span class="badge {{ 'low' if row.resource.sensitivity == 'low'
+                                      else 'medium' if row.resource.sensitivity == 'medium'
+                                      else 'high' if row.resource.sensitivity == 'high'
+                                      else 'critical' }}">{{ row.resource.sensitivity }}</span></td>
+            <td><span class="badge {{ row.decision.effect }}">{{ row.decision.effect }}</span></td>
+            <td style="color:var(--muted); font-size:12.5px;">
+              {{ row.decision.reason }}
+              {% if row.decision.unmet %}
+                <br><span class="mono" style="color:var(--bad);">{{ row.decision.unmet|join(', ') }}</span>
+              {% endif %}
+            </td>
+            <td><a href="{{ row.resource.path_prefix }}/">open &rarr;</a></td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <!-- Lab controls ----------------------------------------------------------->
+  <div class="card">
+    <h2>Lab controls</h2>
+    <div class="sub">Change your device or source network to watch policy react without re-authenticating.</div>
+    <form method="post" action="/_ztap/simulate" style="display:flex; gap:12px; flex-wrap:wrap; align-items:flex-end;">
+      <div style="flex:1 1 320px;">
+        <label for="device_id">Device presented</label>
+        <select id="device_id" name="device_id">
+          <option value="">-- unregistered device --</option>
+          {% for d in all_devices %}
+            <option value="{{ d.device_id }}" {% if d.device_id == posture.device_id %}selected{% endif %}>
+              {{ d.device_id }} &mdash; {{ d.label }}
+            </option>
+          {% endfor %}
+        </select>
+      </div>
+      <div style="flex:1 1 220px;">
+        <label for="lab_ip">Simulated source address</label>
+        <input id="lab_ip" name="lab_ip" type="text" value="{{ ctx.client_ip }}" placeholder="10.13.13.7">
+      </div>
+      <button type="submit">Apply</button>
+    </form>
+  </div>
+
+  <!-- Audit ------------------------------------------------------------------>
+  <div class="card">
+    <h2>Recent authorization decisions</h2>
+    <div class="sub">Every decision is written to the audit log as JSONL, ready for Loki.</div>
+    <table>
+      <thead>
+        <tr><th style="width:96px;">Time</th><th>Event</th><th>Subject</th><th>Resource</th>
+            <th>Rule</th><th style="width:52px;">Risk</th></tr>
+      </thead>
+      <tbody>
+        {% for e in events %}
+          <tr>
+            <td class="mono" style="color:var(--muted);">{{ e.ts[11:23] }}</td>
+            <td><span class="badge {{ 'allow' if e.event == 'access.allow'
+                                      else 'deny' if e.event in ('access.deny', 'auth.login_failed', 'auth.mfa_failed')
+                                      else 'step_up' if e.event == 'access.step_up_required'
+                                      else 'neutral' }}">{{ e.event }}</span></td>
+            <td class="mono">{{ e.get('subject', '-') }}</td>
+            <td class="mono">{{ e.get('resource', '-') or '-' }}</td>
+            <td class="mono" style="color:var(--muted);">{{ e.get('rule', '-') or '-' }}</td>
+            <td class="mono">{{ e.get('risk_score', '-') }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+</div>
+{% endblock %}

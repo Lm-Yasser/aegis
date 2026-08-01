@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+{% block title %}Access denied &middot; ZTAP{% endblock %}
+
+{% block body %}
+<div class="wrap">
+  <div class="card" style="border-color: rgba(218,54,51,.45);">
+    <h2 style="color:#ff7b72;">Access denied</h2>
+    <div class="sub">
+      {% if resource %}
+        Request for <span class="mono">{{ resource.id }}</span>
+        ({{ resource.sensitivity }} sensitivity) was refused by policy.
+      {% else %}
+        No resource is published at this address.
+      {% endif %}
+    </div>
+
+    <div class="note" style="margin-bottom:16px;">{{ decision.reason }}</div>
+
+    <div class="grid cols-2">
+      <div>
+        <h2 style="font-size:13px;">Unmet conditions</h2>
+        {% if decision.unmet %}
+          <ul class="clean">
+            {% for u in decision.unmet %}<li class="mono">{{ u }}</li>{% endfor %}
+          </ul>
+        {% else %}
+          <div style="color:var(--muted);">No rule granted access to this resource.</div>
+        {% endif %}
+
+        <h2 style="font-size:13px; margin-top:18px;">Your current context</h2>
+        <dl class="kv">
+          <dt>Subject</dt><dd class="mono">{{ ctx.username or 'anonymous' }}</dd>
+          <dt>Groups</dt><dd class="mono">{{ ctx.groups|join(', ') or '-' }}</dd>
+          <dt>MFA</dt><dd>{{ 'satisfied' if ctx.mfa_satisfied else 'not satisfied' }}</dd>
+          <dt>Source</dt><dd class="mono">{{ ctx.client_ip }} {{ '(VPN)' if ctx.on_vpn else '(off-VPN)' }}</dd>
+          <dt>Device</dt><dd class="mono">{{ posture.device_id }}</dd>
+          <dt>Compliant</dt><dd>{{ 'yes' if posture.compliant else 'no &mdash; ' ~ posture.failing_controls()|join(', ') }}</dd>
+          <dt>Risk</dt>
+          <dd><span class="badge {{ risk.band }}">{{ risk.band }} {{ risk.score }}</span></dd>
+        </dl>
+      </div>
+
+      <div>
+        <h2 style="font-size:13px;">Why your risk score is {{ risk.score }}</h2>
+        {% if risk.signals %}
+          <table>
+            <thead><tr><th>Signal</th><th style="width:52px;">Weight</th></tr></thead>
+            <tbody>
+              {% for s in risk.signals %}
+                <tr>
+                  <td><span class="mono">{{ s.name }}</span><br>
+                      <span style="color:var(--muted); font-size:12px;">{{ s.detail }}</span></td>
+                  <td class="mono">+{{ s.weight }}</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        {% else %}
+          <div style="color:var(--muted);">No risk signals raised.</div>
+        {% endif %}
+      </div>
+    </div>
+
+    {% if decision.trace %}
+      <h2 style="font-size:13px; margin-top:20px;">Policy evaluation trace</h2>
+      <table>
+        <thead><tr><th>Rule</th><th>Effect</th><th>Matched</th><th>Detail</th></tr></thead>
+        <tbody>
+          {% for t in decision.trace %}
+            <tr>
+              <td class="mono">{{ t.rule_id }}</td>
+              <td><span class="badge {{ t.effect }}">{{ t.effect }}</span></td>
+              <td>{{ 'yes' if t.matched else 'no' }}</td>
+              <td style="color:var(--muted);">
+                {{ t.note }}{% if t.unmet %}<span class="mono">unmet: {{ t.unmet|join(', ') }}</span>{% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    {% endif %}
+
+    <div style="margin-top:20px; display:flex; gap:10px;">
+      <a href="/_ztap/dashboard"><button type="button">Back to dashboard</button></a>
+      <a href="/logout"><button type="button" class="ghost">Sign out</button></a>
+    </div>
+  </div>
+</div>
+{% endblock %}

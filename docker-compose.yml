@@ -1,0 +1,162 @@
+# =============================================================================
+# Zero Trust lab topology
+# -----------------------------------------------------------------------------
+# The segmentation is the point. Each protected service sits alone on its own
+# `internal: true` network. The proxy is the only container attached to all of
+# them, so:
+#
+#   * nothing on the host can reach an upstream directly -- no published ports;
+#   * a compromised `intranet` container cannot reach `files` or `admin`,
+#     because there is no layer-3 path between those segments;
+#   * `internal: true` also denies the upstreams outbound internet access,
+#     which cuts the usual exfiltration and callback routes.
+#
+# Authorization (the proxy) and reachability (these networks) are two
+# independent controls. Defeating one still leaves the other standing.
+# =============================================================================
+
+services:
+  # ---------------------------------------------------------------------------
+  # Data plane: three protected applications, each isolated on its own segment
+  # ---------------------------------------------------------------------------
+  intranet:
+    build: ./services
+    environment:
+      SERVICE_NAME: intranet
+    networks: [seg-intranet]
+    restart: unless-stopped
+
+  files:
+    build: ./services
+    environment:
+      SERVICE_NAME: files
+    networks: [seg-files]
+    restart: unless-stopped
+
+  admin:
+    build: ./services
+    environment:
+      SERVICE_NAME: admin
+    networks: [seg-admin]
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # Control plane: the only component with a route into every segment
+  # ---------------------------------------------------------------------------
+  proxy:
+    build: ./proxy
+    depends_on: [intranet, files, admin]
+    environment:
+      # Generate a real one:  openssl rand -base64 48
+      ZTAP_SECRET_KEY: ${ZTAP_SECRET_KEY:?set ZTAP_SECRET_KEY in .env before starting}
+      INTRANET_UPSTREAM: http://intranet:9000
+      FILES_UPSTREAM: http://files:9000
+      ADMIN_UPSTREAM: http://admin:9000
+      ZTAP_VPN_CIDRS: ${ZTAP_VPN_CIDRS:-10.13.13.0/24}
+      ZTAP_ADMIN_HOURS: ${ZTAP_ADMIN_HOURS:-07:00-20:00}
+      ZTAP_AUDIT_LOG: /var/log/ztap/audit.log
+      ZTAP_AUDIT_STDOUT: "true"
+      # Turn the lab TOTP hint off to force a real authenticator app.
+      ZTAP_REVEAL_TOTP: ${ZTAP_REVEAL_TOTP:-1}
+    volumes:
+      - audit-logs:/var/log/ztap
+    ports:
+      - "8080:8080"
+    networks: [edge, seg-intranet, seg-files, seg-admin]
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # Encrypted transport. Optional: `docker compose --profile vpn up -d`
+  # ---------------------------------------------------------------------------
+  wireguard:
+    image: lscr.io/linuxserver/wireguard:latest
+    profiles: [vpn]
+    cap_add: [NET_ADMIN, SYS_MODULE]
+    environment:
+      PUID: 1000
+      PGID: 1000
+      TZ: ${TZ:-Africa/Casablanca}
+      SERVERPORT: 51820
+      PEERS: ${WG_PEERS:-3}
+      PEERDNS: auto
+      INTERNAL_SUBNET: 10.13.13.0
+      ALLOWEDIPS: 10.13.13.0/24,172.28.0.0/16
+    volumes:
+      - ./wireguard/config:/config
+      - /lib/modules:/lib/modules:ro
+    ports:
+      - "51820:51820/udp"
+    sysctls:
+      net.ipv4.conf.all.src_valid_mark: 1
+      net.ipv4.ip_forward: 1
+    networks: [edge]
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # Observability. Optional: `docker compose --profile observability up -d`
+  # ---------------------------------------------------------------------------
+  loki:
+    image: grafana/loki:3.3.2
+    profiles: [observability]
+    command: -config.file=/etc/loki/loki-config.yaml
+    volumes:
+      - ./observability/loki-config.yaml:/etc/loki/loki-config.yaml:ro
+      - loki-data:/loki
+    networks: [observability]
+    restart: unless-stopped
+
+  promtail:
+    image: grafana/promtail:3.3.2
+    profiles: [observability]
+    depends_on: [loki]
+    command: -config.file=/etc/promtail/promtail-config.yaml
+    volumes:
+      - ./observability/promtail-config.yaml:/etc/promtail/promtail-config.yaml:ro
+      - audit-logs:/var/log/ztap:ro
+    networks: [observability]
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:11.4.0
+    profiles: [observability]
+    depends_on: [loki]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:?set GRAFANA_PASSWORD in .env}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+    volumes:
+      - ./observability/grafana-datasources.yaml:/etc/grafana/provisioning/datasources/loki.yaml:ro
+      - ./observability/grafana-dashboards.yaml:/etc/grafana/provisioning/dashboards/main.yaml:ro
+      - ./observability/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "3000:3000"
+    networks: [edge, observability]
+    restart: unless-stopped
+
+# -----------------------------------------------------------------------------
+# `internal: true` is what makes each segment a dead end: no host route in, no
+# internet route out. Only the proxy bridges them.
+# -----------------------------------------------------------------------------
+networks:
+  edge:
+    driver: bridge
+    ipam:
+      config: [{ subnet: 172.28.0.0/16 }]
+  seg-intranet:
+    driver: bridge
+    internal: true
+  seg-files:
+    driver: bridge
+    internal: true
+  seg-admin:
+    driver: bridge
+    internal: true
+  observability:
+    driver: bridge
+    internal: true
+
+volumes:
+  audit-logs:
+  loki-data:
+  grafana-data:

@@ -1,0 +1,48 @@
+# Device inventory with attested posture.
+# Flip `quarantined: true` to cut an endpoint off everywhere.
+devices:
+- id: LAPTOP-ALICE-01
+  label: Alice corporate laptop
+  owner: alice
+  os: Windows 11 26H1
+  managed: true
+  disk_encryption: true
+  patched: true
+  edr: true
+  quarantined: false
+- id: LAPTOP-BOB-01
+  label: Bob corporate laptop (patch overdue)
+  owner: bob
+  os: Ubuntu 24.04 LTS
+  managed: true
+  disk_encryption: true
+  patched: false
+  edr: true
+  quarantined: false
+- id: BYOD-CAROL-01
+  label: Carol personal laptop (BYOD)
+  owner: carol
+  os: macOS 15
+  managed: false
+  disk_encryption: true
+  patched: true
+  edr: false
+  quarantined: false
+- id: LAPTOP-DAVE-01
+  label: Dave corporate laptop
+  owner: dave
+  os: Windows 11 26H1
+  managed: true
+  disk_encryption: true
+  patched: true
+  edr: true
+  quarantined: false
+- id: LAPTOP-COMPROMISED-99
+  label: Endpoint flagged by IR after malware alert
+  owner: dave
+  os: Windows 11 26H1
+  managed: true
+  disk_encryption: true
+  patched: true
+  edr: true
+  quarantined: true

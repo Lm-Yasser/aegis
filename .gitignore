@@ -1,0 +1,24 @@
+# Secrets and generated credentials -- never commit these
+.env
+proxy/policies/identities.yaml
+wireguard/config/
+
+# Runtime artefacts
+*.log
+audit.log
+proxy/audit.log
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini

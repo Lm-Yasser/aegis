@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}ZTAP{% endblock %}</title>
+<style>
+  :root {
+    --bg: #0d1117;
+    --panel: #161b22;
+    --panel-2: #1c2129;
+    --border: #30363d;
+    --text: #e6edf3;
+    --muted: #8b949e;
+    --accent: #58a6ff;
+    --ok: #3fb950;
+    --warn: #d29922;
+    --bad: #f85149;
+    --crit: #da3633;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.55 ui-sans-serif, system-ui, "Segoe UI", Roboto, sans-serif;
+  }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  code, .mono { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; }
+
+  header.topbar {
+    display: flex; align-items: center; gap: 16px;
+    padding: 12px 24px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--border);
+    position: sticky; top: 0; z-index: 10;
+  }
+  .brand { font-weight: 700; letter-spacing: .3px; }
+  .brand span { color: var(--accent); }
+  .topbar nav { margin-left: auto; display: flex; gap: 18px; align-items: center; }
+
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 24px; }
+  .grid { display: grid; gap: 16px; }
+  .grid.cols-2 { grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); }
+  .grid.cols-4 { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
+
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 18px;
+  }
+  .card h2 { margin: 0 0 4px; font-size: 15px; letter-spacing: .2px; }
+  .card .sub { color: var(--muted); font-size: 12px; margin-bottom: 14px; }
+
+  .tile { text-align: center; }
+  .tile .n { font-size: 28px; font-weight: 700; }
+  .tile .l { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .8px; }
+
+  .badge {
+    display: inline-block; padding: 2px 9px; border-radius: 999px;
+    font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .5px;
+    border: 1px solid transparent;
+  }
+  .badge.low, .badge.allow  { background: rgba(63,185,80,.14);  color: var(--ok);   border-color: rgba(63,185,80,.35); }
+  .badge.medium, .badge.step_up { background: rgba(210,153,34,.14); color: var(--warn); border-color: rgba(210,153,34,.35); }
+  .badge.high   { background: rgba(248,81,73,.14);  color: var(--bad);  border-color: rgba(248,81,73,.35); }
+  .badge.critical, .badge.deny { background: rgba(218,54,51,.18); color: #ff7b72; border-color: rgba(218,54,51,.45); }
+  .badge.neutral { background: rgba(139,148,158,.14); color: var(--muted); border-color: rgba(139,148,158,.3); }
+
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: .6px; }
+  tbody tr:last-child td { border-bottom: none; }
+
+  .meter { height: 7px; background: var(--panel-2); border-radius: 999px; overflow: hidden; }
+  .meter > i { display: block; height: 100%; border-radius: 999px; }
+
+  form.stack { display: grid; gap: 12px; }
+  label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 5px; }
+  input[type=text], input[type=password], select {
+    width: 100%; padding: 9px 11px;
+    background: var(--bg); color: var(--text);
+    border: 1px solid var(--border); border-radius: 7px;
+    font: inherit;
+  }
+  input:focus, select:focus { outline: none; border-color: var(--accent); }
+  button {
+    padding: 9px 16px; border-radius: 7px; border: 1px solid transparent;
+    background: var(--accent); color: #06131f; font: inherit; font-weight: 600;
+    cursor: pointer;
+  }
+  button.ghost { background: transparent; color: var(--text); border-color: var(--border); }
+  button:hover { filter: brightness(1.08); }
+
+  .alert {
+    padding: 10px 13px; border-radius: 7px; font-size: 13px;
+    background: rgba(248,81,73,.12); border: 1px solid rgba(248,81,73,.4); color: #ffa198;
+  }
+  .note {
+    padding: 10px 13px; border-radius: 7px; font-size: 12.5px; color: var(--muted);
+    background: var(--panel-2); border: 1px solid var(--border);
+  }
+  ul.clean { margin: 0; padding-left: 18px; }
+  ul.clean li { margin: 3px 0; }
+  .kv { display: grid; grid-template-columns: 130px 1fr; gap: 6px 12px; font-size: 13px; }
+  .kv dt { color: var(--muted); }
+  .kv dd { margin: 0; }
+  .center-page { min-height: 100vh; display: grid; place-items: center; padding: 24px; }
+  .narrow { width: 100%; max-width: 460px; }
+</style>
+</head>
+<body>
+{% block chrome %}
+<header class="topbar">
+  <div class="brand">ZT<span>AP</span> &middot; Zero Trust Access Proxy</div>
+  <nav>
+    <a href="/_ztap/dashboard">Dashboard</a>
+    <a href="/_ztap/whoami">whoami</a>
+    <a href="/_ztap/policy">Policy</a>
+    <a href="/_ztap/audit">Audit</a>
+    <a href="/logout">Sign out</a>
+  </nav>
+</header>
+{% endblock %}
+{% block body %}{% endblock %}
+</body>
+</html>
