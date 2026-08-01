@@ -4,8 +4,13 @@
 `wireguard/config/` (gitignored — they contain private keys).
 
 Import `wireguard/config/peer1/peer1.conf` into the WireGuard client, connect,
-and the peer receives an address in `10.13.13.0/24`, which
-`ZTAP_VPN_CIDRS` treats as trusted transport.
+and the peer receives an address in `10.13.13.0/24` — the `corporate-vpn` zone
+in `proxy/policies/networks.yaml`.
+
+That zone is flagged `require_tunnel: true`, so the address alone is not enough:
+the terminator must also attach an attestation header. Without it the request is
+treated as a spoofed claim and denied. See
+[../docs/architecture.md](../docs/architecture.md).
 
 **Trusted transport is not access.** A connected peer that has not
 authenticated reaches nothing; the proxy's default deny still applies. The VPN

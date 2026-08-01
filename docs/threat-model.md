@@ -52,6 +52,34 @@ still authenticate; they simply reach nothing.
 
 **Verified by scenario 16.**
 
+### Forged network position (source-IP spoofing)
+An attacker who learns the VPN range and sets a source address inside it gains
+nothing. Zones flagged `require_tunnel` need an HMAC attestation minted by the
+terminator over the peer address, keyed by the proxy secret; a client cannot
+produce one. Without it the zone collapses to `none` trust, takes +60 risk —
+worse than plain internet — and `block-spoofed-tunnel-claims` denies it outright.
+
+The design choice worth stating: a spoofed claim is treated as **worse** than no
+claim. Trusting a bare source IP is the failure mode that makes perimeter models
+collapse, so forging one has to cost more than being honestly untrusted.
+
+**Verified by scenarios 19 and 20.**
+
+### Access from known-hostile infrastructure
+Ranges seen in prior incidents (Tor exits, bulletproof hosting) sit in a zone
+with `none` trust and a +55 weight, plus an explicit deny rule. Credentials still
+authenticate — the account is valid — but every resource is refused.
+
+**Verified by scenario 21.**
+
+### Untrusted local networks
+Zones are graded rather than binary, so the same user on the same compliant
+device gets different answers from the branch LAN (medium trust, +8) and the
+office guest SSID (low trust, +25). The second pushes past the file store's risk
+ceiling while the first does not.
+
+**Verified by scenarios 22 and 23.**
+
 ### Privilege escalation by a contractor
 `contractors-never-admin` is an explicit deny, and deny beats any allow
 regardless of ordering or how good the contractor's posture is. Adding an
@@ -67,7 +95,7 @@ and cannot write to it, because writes demand full compliance.
 **Verified by scenarios 11 and 13.**
 
 ### Identity spoofing via headers
-Every inbound `X-ZTAP-*` header is dropped before forwarding, so a client
+Every inbound `X-AEGIS-*` header is dropped before forwarding, so a client
 cannot assert its own identity, groups or risk score to an upstream.
 
 ### Session replay by a compromised upstream
@@ -82,7 +110,7 @@ Stated plainly, because a threat model that claims everything is worthless.
 
 | Gap | Why it matters | Mitigation outside this scope |
 |---|---|---|
-| **No TLS in the proxy** | Credentials and cookies are plaintext on the wire without a TLS front-end | Terminate at Caddy/nginx; set `ZTAP_COOKIE_SECURE=1` |
+| **No TLS in the proxy** | Credentials and cookies are plaintext on the wire without a TLS front-end | Terminate at Caddy/nginx; set `AEGIS_COOKIE_SECURE=1` |
 | **Falsifiable device identity** | The device id is a header/cookie, not a cryptographic attestation. Anyone can claim `LAPTOP-ALICE-01` | mTLS client certificates from an MDM-provisioned keystore, or TPM attestation |
 | **Static posture** | Compliance reflects the YAML file, not the live endpoint state | Poll an MDM API and expire stale attestations |
 | **No CSRF tokens** | Forms rely on `SameSite=Lax` alone, which is thin for state-changing requests | Per-session synchroniser tokens |
@@ -90,6 +118,8 @@ Stated plainly, because a threat model that claims everything is worthless.
 | **Audit log is locally writable** | Host compromise permits tampering after the fact | Already shipped to Loki; treat local disk as a buffer only |
 | **Host compromise of the proxy** | It holds the signing key and bridges every segment — it is the single highest-value target | Hardware key storage, strict host hardening, dedicated host |
 | **Denial of service** | No rate limiting beyond per-account lockout | Edge rate limiting |
+| **Lab-mode simulation headers** | With `LAB_MODE` on, `X-Lab-Client-IP` and `X-Lab-Tunnel` let a client choose its own network position and mint attestation. This is a demo affordance and would be a critical hole if shipped | Compile-time flag or build variant; the production path already ignores both |
+| **Shared attestation key** | Tunnel tokens are HMACs under the same secret the proxy uses for sessions. A proxy compromise yields both | Separate key for terminator attestation, rotated independently |
 | **Malicious insider with admin rights** | Alice can edit policy and grant herself anything | Policy in version control with signed commits and four-eyes review |
 
 ### The device identity gap is the important one

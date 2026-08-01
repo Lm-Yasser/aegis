@@ -48,18 +48,17 @@ services:
     depends_on: [intranet, files, admin]
     environment:
       # Generate a real one:  openssl rand -base64 48
-      ZTAP_SECRET_KEY: ${ZTAP_SECRET_KEY:?set ZTAP_SECRET_KEY in .env before starting}
+      AEGIS_SECRET_KEY: ${AEGIS_SECRET_KEY:?set AEGIS_SECRET_KEY in .env before starting}
       INTRANET_UPSTREAM: http://intranet:9000
       FILES_UPSTREAM: http://files:9000
       ADMIN_UPSTREAM: http://admin:9000
-      ZTAP_VPN_CIDRS: ${ZTAP_VPN_CIDRS:-10.13.13.0/24}
-      ZTAP_ADMIN_HOURS: ${ZTAP_ADMIN_HOURS:-07:00-20:00}
-      ZTAP_AUDIT_LOG: /var/log/ztap/audit.log
-      ZTAP_AUDIT_STDOUT: "true"
+      AEGIS_ADMIN_HOURS: ${AEGIS_ADMIN_HOURS:-07:00-20:00}
+      AEGIS_AUDIT_LOG: /var/log/aegis/audit.log
+      AEGIS_AUDIT_STDOUT: "true"
       # Turn the lab TOTP hint off to force a real authenticator app.
-      ZTAP_REVEAL_TOTP: ${ZTAP_REVEAL_TOTP:-1}
+      AEGIS_REVEAL_TOTP: ${AEGIS_REVEAL_TOTP:-1}
     volumes:
-      - audit-logs:/var/log/ztap
+      - audit-logs:/var/log/aegis
     ports:
       - "8080:8080"
     networks: [edge, seg-intranet, seg-files, seg-admin]
@@ -112,7 +111,7 @@ services:
     command: -config.file=/etc/promtail/promtail-config.yaml
     volumes:
       - ./observability/promtail-config.yaml:/etc/promtail/promtail-config.yaml:ro
-      - audit-logs:/var/log/ztap:ro
+      - audit-logs:/var/log/aegis:ro
     networks: [observability]
     restart: unless-stopped
 

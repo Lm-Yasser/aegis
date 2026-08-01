@@ -1,49 +1,58 @@
 {% extends "base.html" %}
-{% block title %}Second factor &middot; ZTAP{% endblock %}
+{% block title %}Second factor &middot; AEGIS{% endblock %}
 {% block chrome %}{% endblock %}
 
 {% block body %}
 <div class="center-page">
-  <div class="narrow">
-    <div style="text-align:center; margin-bottom:22px;">
-      <div class="brand" style="font-size:20px;">ZT<span>AP</span></div>
-      <div style="color:var(--muted); font-size:12.5px; margin-top:4px;">
-        Step-up authentication required for this resource
+  <div class="narrow reveal">
+
+    <div style="text-align:center; margin-bottom:26px;">
+      <svg viewBox="0 0 24 24" fill="none" width="46" height="46" aria-hidden="true"
+           style="filter:drop-shadow(0 0 14px rgba(251,191,36,.45));">
+        <path d="M12 2.2 4.4 5.3v6.1c0 4.7 3.2 9.1 7.6 10.4 4.4-1.3 7.6-5.7 7.6-10.4V5.3L12 2.2Z"
+              stroke="#e8eef7" stroke-width="1.4" stroke-linejoin="round"/>
+        <path d="M12 8.4v3.9M12 15.4h.01" stroke="#fbbf24" stroke-width="2.1" stroke-linecap="round"/>
+      </svg>
+      <div style="font-size:17px; font-weight:650; margin-top:12px;">Step-up authentication</div>
+      <div style="color:var(--text-3); font-size:12.5px; margin-top:5px;">
+        This resource sits above the tier your current session has proven
       </div>
     </div>
 
     <div class="card">
-      {% if error %}<div class="alert" style="margin-bottom:14px;">{{ error }}</div>{% endif %}
+      {% if error %}<div class="alert" style="margin-bottom:16px;">{{ error }}</div>{% endif %}
 
-      <div style="margin-bottom:14px; font-size:13px;">
-        Signed in as <strong>{{ user.display_name }}</strong>
-        (<span class="mono">{{ user.username }}</span>).
+      <div style="margin-bottom:16px; font-size:13px; color:var(--text-2);">
+        Signed in as <strong style="color:var(--text);">{{ user.display_name }}</strong>
+        (<span class="mono">{{ user.username }}</span>)
       </div>
 
       {% if not enrolled %}
-        <div class="alert">
-          No second factor is enrolled for this account, so this challenge cannot
-          be satisfied. Resources requiring MFA stay closed &mdash; which is the
-          policy working as intended, not a bug.
+        <div class="warn-note">
+          No second factor is enrolled for this account, so this challenge cannot be
+          satisfied. Resources requiring MFA stay closed &mdash; that is the policy
+          working, not a failure.
         </div>
-        <div style="margin-top:14px;">
-          <a href="/_ztap/dashboard"><button type="button" class="ghost">Back to dashboard</button></a>
+        <div style="margin-top:16px; display:flex; gap:10px;">
+          <a href="/_aegis/dashboard"><button type="button" class="ghost">Back to dashboard</button></a>
+          <a href="/logout"><button type="button" class="ghost">Sign out</button></a>
         </div>
       {% else %}
         <form class="stack" method="post" action="/mfa">
           <input type="hidden" name="next" value="{{ next }}">
           <div>
-            <label for="code">6-digit TOTP code</label>
+            <label for="code">6-digit code</label>
             <input id="code" name="code" type="text" inputmode="numeric" pattern="[0-9 ]*"
                    maxlength="7" autocomplete="one-time-code" autofocus required
-                   class="mono" style="font-size:20px; letter-spacing:5px; text-align:center;">
+                   class="mono" style="font-size:24px; letter-spacing:9px; text-align:center; padding:14px;">
           </div>
           {% if hint_code %}
             <div class="note">
-              Lab shortcut &mdash; current expected code:
-              <strong class="mono" style="color:var(--accent); font-size:15px;">{{ hint_code }}</strong><br>
-              Set <span class="mono">ZTAP_REVEAL_TOTP=0</span> to hide this and use a real
-              authenticator app instead.
+              Lab shortcut &mdash; expected code right now:
+              <strong class="mono" style="color:var(--accent); font-size:17px; letter-spacing:2px;">{{ hint_code }}</strong>
+              <div style="margin-top:6px; color:var(--text-3);">
+                Set <span class="mono">AEGIS_REVEAL_TOTP=0</span> to hide this and use a real authenticator app.
+              </div>
             </div>
           {% endif %}
           <button type="submit">Verify</button>

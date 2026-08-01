@@ -1,89 +1,120 @@
 {% extends "base.html" %}
-{% block title %}Access denied &middot; ZTAP{% endblock %}
+{% block title %}Access denied &middot; AEGIS{% endblock %}
 
 {% block body %}
-<div class="wrap">
-  <div class="card" style="border-color: rgba(218,54,51,.45);">
-    <h2 style="color:#ff7b72;">Access denied</h2>
+<div class="wrap grid" style="gap:16px;">
+
+  <div class="card reveal" style="border-color:rgba(244,63,94,.4);">
+    <h2 style="color:var(--crit); font-size:16px;">
+      <svg viewBox="0 0 24 24" fill="none" width="19" height="19" aria-hidden="true">
+        <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.8"/>
+        <path d="M15.2 8.8 8.8 15.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+      </svg>
+      Access denied
+    </h2>
     <div class="sub">
       {% if resource %}
-        Request for <span class="mono">{{ resource.id }}</span>
-        ({{ resource.sensitivity }} sensitivity) was refused by policy.
+        Request for <span class="mono">{{ resource.id }}</span> ({{ resource.sensitivity }} tier)
+        was refused by policy.
       {% else %}
         No resource is published at this address.
       {% endif %}
     </div>
+    <div class="note">{{ decision.reason }}</div>
+  </div>
 
-    <div class="note" style="margin-bottom:16px;">{{ decision.reason }}</div>
+  <div class="grid cols-2 reveal" style="animation-delay:.05s;">
+    <div class="card">
+      <h2>Unmet conditions</h2>
+      <div class="sub">Exactly what would have to change for this to be allowed.</div>
+      {% if decision.unmet %}
+        <ul class="clean">
+          {% for u in decision.unmet %}<li class="mono" style="color:var(--bad);">{{ u }}</li>{% endfor %}
+        </ul>
+      {% else %}
+        <div style="color:var(--text-3);">No rule grants access to this resource at all.</div>
+      {% endif %}
 
-    <div class="grid cols-2">
-      <div>
-        <h2 style="font-size:13px;">Unmet conditions</h2>
-        {% if decision.unmet %}
-          <ul class="clean">
-            {% for u in decision.unmet %}<li class="mono">{{ u }}</li>{% endfor %}
-          </ul>
-        {% else %}
-          <div style="color:var(--muted);">No rule granted access to this resource.</div>
-        {% endif %}
+      <div class="section-label" style="margin-top:20px;">Your context</div>
+      <dl class="kv">
+        <dt>Subject</dt><dd class="mono">{{ ctx.username or 'anonymous' }}</dd>
+        <dt>Groups</dt><dd class="mono">{{ ctx.groups|join(', ') or '-' }}</dd>
+        <dt>MFA</dt>
+        <dd>{% if ctx.mfa_satisfied %}<span class="badge low">satisfied</span>
+            {% else %}<span class="badge medium">not satisfied</span>{% endif %}</dd>
+        <dt>Zone</dt>
+        <dd class="mono">{{ ctx.zone.zone.id }}
+          <span class="badge {{ ctx.zone.trust }}-trust" style="margin-left:5px;">{{ ctx.zone.trust }}</span>
+          {% if ctx.zone.spoofed %}<span class="badge critical" style="margin-left:4px;">spoofed</span>{% endif %}
+        </dd>
+        <dt>Source</dt><dd class="mono">{{ ctx.zone.client_ip }}</dd>
+        <dt>Device</dt><dd class="mono">{{ posture.device_id }}</dd>
+        <dt>Compliant</dt>
+        <dd>{% if posture.compliant %}<span class="badge low">yes</span>
+            {% else %}<span class="badge high">no</span>
+              <span class="mono" style="color:var(--text-3); font-size:11.5px;">{{ posture.failing_controls()|join(', ') }}</span>
+            {% endif %}</dd>
+        <dt>Risk</dt>
+        <dd><span class="badge {{ risk.band }}"><span class="dot"></span>{{ risk.band }} {{ risk.score }}/100</span></dd>
+      </dl>
+    </div>
 
-        <h2 style="font-size:13px; margin-top:18px;">Your current context</h2>
-        <dl class="kv">
-          <dt>Subject</dt><dd class="mono">{{ ctx.username or 'anonymous' }}</dd>
-          <dt>Groups</dt><dd class="mono">{{ ctx.groups|join(', ') or '-' }}</dd>
-          <dt>MFA</dt><dd>{{ 'satisfied' if ctx.mfa_satisfied else 'not satisfied' }}</dd>
-          <dt>Source</dt><dd class="mono">{{ ctx.client_ip }} {{ '(VPN)' if ctx.on_vpn else '(off-VPN)' }}</dd>
-          <dt>Device</dt><dd class="mono">{{ posture.device_id }}</dd>
-          <dt>Compliant</dt><dd>{{ 'yes' if posture.compliant else 'no &mdash; ' ~ posture.failing_controls()|join(', ') }}</dd>
-          <dt>Risk</dt>
-          <dd><span class="badge {{ risk.band }}">{{ risk.band }} {{ risk.score }}</span></dd>
-        </dl>
+    <div class="card">
+      <h2>Why your risk score is {{ risk.score }}</h2>
+      <div class="sub">Each signal is weighted; the total is capped at 100.</div>
+      <div class="meter" style="margin-bottom:14px;">
+        <i style="width:{{ risk.score }}%; background:{{
+          'var(--ok)' if risk.band == 'low' else 'var(--warn)' if risk.band == 'medium'
+          else 'var(--bad)' if risk.band == 'high' else 'var(--crit)' }};"></i>
       </div>
-
-      <div>
-        <h2 style="font-size:13px;">Why your risk score is {{ risk.score }}</h2>
-        {% if risk.signals %}
+      {% if risk.signals %}
+        <div class="table-scroll">
           <table>
-            <thead><tr><th>Signal</th><th style="width:52px;">Weight</th></tr></thead>
+            <thead><tr><th>Signal</th><th style="width:58px;">Weight</th></tr></thead>
             <tbody>
               {% for s in risk.signals %}
                 <tr>
                   <td><span class="mono">{{ s.name }}</span><br>
-                      <span style="color:var(--muted); font-size:12px;">{{ s.detail }}</span></td>
-                  <td class="mono">+{{ s.weight }}</td>
+                      <span style="color:var(--text-3); font-size:12px;">{{ s.detail }}</span></td>
+                  <td class="mono" style="color:var(--bad);">+{{ s.weight }}</td>
                 </tr>
               {% endfor %}
             </tbody>
           </table>
-        {% else %}
-          <div style="color:var(--muted);">No risk signals raised.</div>
-        {% endif %}
+        </div>
+      {% else %}
+        <div style="color:var(--text-3);">No risk signals raised.</div>
+      {% endif %}
+    </div>
+  </div>
+
+  {% if decision.trace %}
+    <div class="card reveal" style="animation-delay:.1s;">
+      <h2>Policy evaluation trace</h2>
+      <div class="sub">Every rule considered, and why it did or did not apply.</div>
+      <div class="table-scroll">
+        <table>
+          <thead><tr><th>Rule</th><th style="width:88px;">Effect</th><th style="width:80px;">Matched</th><th>Detail</th></tr></thead>
+          <tbody>
+            {% for t in decision.trace %}
+              <tr>
+                <td class="mono">{{ t.rule_id }}</td>
+                <td><span class="badge {{ t.effect }}">{{ t.effect }}</span></td>
+                <td>{% if t.matched %}<span class="badge accent">yes</span>{% else %}<span style="color:var(--text-3);">no</span>{% endif %}</td>
+                <td style="color:var(--text-3); font-size:12.5px;">
+                  {{ t.note }}{% if t.unmet %}<span class="mono" style="color:var(--bad);">unmet: {{ t.unmet|join(', ') }}</span>{% endif %}
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
       </div>
     </div>
+  {% endif %}
 
-    {% if decision.trace %}
-      <h2 style="font-size:13px; margin-top:20px;">Policy evaluation trace</h2>
-      <table>
-        <thead><tr><th>Rule</th><th>Effect</th><th>Matched</th><th>Detail</th></tr></thead>
-        <tbody>
-          {% for t in decision.trace %}
-            <tr>
-              <td class="mono">{{ t.rule_id }}</td>
-              <td><span class="badge {{ t.effect }}">{{ t.effect }}</span></td>
-              <td>{{ 'yes' if t.matched else 'no' }}</td>
-              <td style="color:var(--muted);">
-                {{ t.note }}{% if t.unmet %}<span class="mono">unmet: {{ t.unmet|join(', ') }}</span>{% endif %}
-              </td>
-            </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    {% endif %}
-
-    <div style="margin-top:20px; display:flex; gap:10px;">
-      <a href="/_ztap/dashboard"><button type="button">Back to dashboard</button></a>
-      <a href="/logout"><button type="button" class="ghost">Sign out</button></a>
-    </div>
+  <div style="display:flex; gap:10px;">
+    <a href="/_aegis/dashboard"><button type="button">Back to dashboard</button></a>
+    <a href="/logout"><button type="button" class="ghost">Sign out</button></a>
   </div>
 </div>
 {% endblock %}

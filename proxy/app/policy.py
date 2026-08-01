@@ -27,6 +27,7 @@ import yaml
 
 from .config import settings
 from .devices import DevicePosture
+from .network import TRUST_ORDER, ZoneMatch
 from .risk import RiskAssessment
 
 ALLOW = "allow"
@@ -97,9 +98,16 @@ class RequestContext:
     mfa_age_seconds: float
     risk: RiskAssessment
     posture: DevicePosture
-    client_ip: str
-    on_vpn: bool
+    zone: ZoneMatch
     now: datetime = field(default_factory=datetime.now)
+
+    @property
+    def client_ip(self) -> str:
+        return self.zone.client_ip
+
+    @property
+    def on_vpn(self) -> bool:
+        return self.zone.is_vpn
 
 
 @dataclass
@@ -157,6 +165,62 @@ def _parse_hours(window: str) -> tuple[dtime, dtime] | None:
         return None
 
 
+def _check_network(requirement: Any, ctx: RequestContext) -> list[str]:
+    """Evaluate a `network:` requirement.
+
+    Two accepted forms:
+
+        network: [vpn]                    # shorthand: any attested VPN zone
+        network:                          # explicit
+          zones: [corporate-vpn]
+          min_trust: high
+          tunnel_verified: true
+    """
+    if not requirement:
+        return []
+
+    unmet: list[str] = []
+
+    if isinstance(requirement, list):
+        wanted = {str(n).lower() for n in requirement}
+        if "any" in wanted:
+            return []
+        # `vpn` means an attested tunnel, not merely an address in its range.
+        if "vpn" in wanted and not ctx.zone.is_vpn:
+            unmet.append(
+                "network=vpn (spoofed tunnel claim)" if ctx.zone.spoofed else "network=vpn"
+            )
+            wanted.discard("vpn")
+        if wanted and ctx.zone.zone.id not in wanted:
+            unmet.append(f"network in {sorted(wanted)} (actual '{ctx.zone.zone.id}')")
+        return unmet
+
+    if isinstance(requirement, dict):
+        zones = requirement.get("zones")
+        if zones and ctx.zone.zone.id not in {str(z) for z in zones}:
+            unmet.append(f"network.zone in {sorted(zones)} (actual '{ctx.zone.zone.id}')")
+
+        min_trust = requirement.get("min_trust")
+        if min_trust is not None:
+            required_level = TRUST_ORDER.get(str(min_trust).lower(), 3)
+            if ctx.zone.trust_level < required_level:
+                unmet.append(
+                    f"network.min_trust={min_trust} (actual '{ctx.zone.trust}')"
+                )
+
+        if requirement.get("tunnel_verified") and not ctx.zone.tunnel_verified:
+            unmet.append("network.tunnel_verified")
+
+        if requirement.get("vpn") and not ctx.zone.is_vpn:
+            unmet.append("network.vpn")
+
+        # Lets a deny rule fire specifically on spoofed tunnel claims.
+        if requirement.get("tunnel_spoofed") and not ctx.zone.spoofed:
+            unmet.append("network.tunnel_spoofed")
+
+    return unmet
+
+
 def _check_requirements(
     require: dict[str, Any], ctx: RequestContext, *, default_authenticated: bool = True
 ) -> list[str]:
@@ -192,12 +256,7 @@ def _check_requirements(
         if attr in device_req and bool(device_req[attr]) != bool(getattr(ctx.posture, attr)):
             unmet.append(f"device.{attr}={device_req[attr]}")
 
-    networks = require.get("network")
-    if networks:
-        allowed_nets = {str(n).lower() for n in networks}
-        if "any" not in allowed_nets:
-            if "vpn" in allowed_nets and not ctx.on_vpn:
-                unmet.append("network=vpn")
+    unmet.extend(_check_network(require.get("network"), ctx))
 
     hours = require.get("hours")
     if hours:

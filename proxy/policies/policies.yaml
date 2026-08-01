@@ -60,6 +60,28 @@ rules:
       device:
         quarantined: true
 
+  - id: block-hostile-networks
+    description: Requests from ranges seen in prior incidents are refused outright
+    effect: deny
+    resources: ["*"]
+    subjects:
+      any: true
+    when:
+      network:
+        zones: [hostile]
+
+  - id: block-spoofed-tunnel-claims
+    description: >-
+      A source address inside the VPN range with no tunnel attestation is
+      forging its network position, not merely untrusted
+    effect: deny
+    resources: ["*"]
+    subjects:
+      any: true
+    when:
+      network:
+        tunnel_spoofed: true
+
   # ---------------------------------------------------------------------------
   # Intranet - lowest sensitivity. Password alone is enough, but posture still
   # counts and the risk ceiling is generous rather than absent.
@@ -141,7 +163,12 @@ rules:
       max_risk: 25
       device:
         compliant: true
-      network: [vpn]
-      # No overnight administration. Widen with ZTAP_ADMIN_HOURS when you need
+      network:
+        # Not "an address in the VPN range" but an attested one: a spoofed
+        # tunnel claim drops to `none` trust and fails min_trust here, as well
+        # as being denied outright by the rule above.
+        zones: [corporate-vpn, datacenter]
+        min_trust: high
+      # No overnight administration. Widen with AEGIS_ADMIN_HOURS when you need
       # to exercise the allow path outside the default window.
-      hours: "${ZTAP_ADMIN_HOURS:-07:00-20:00}"
+      hours: "${AEGIS_ADMIN_HOURS:-07:00-20:00}"

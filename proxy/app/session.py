@@ -68,6 +68,9 @@ class Session:
     revoked_reason: str = ""
     # Every IP this session has been seen from, used to spot session hijacking.
     seen_ips: list[str] = field(default_factory=list)
+    # Zone history, so a mid-session move to less trusted ground is visible.
+    seen_zones: list[str] = field(default_factory=list)
+    peak_trust_level: int = 0
 
     @property
     def expired(self) -> bool:
@@ -94,6 +97,7 @@ class Session:
             "device_id": self.device_id,
             "ip": self.ip,
             "seen_ips": list(self.seen_ips),
+            "seen_zones": list(self.seen_zones),
             "age_seconds": round(self.age_seconds, 1),
             "expires_in": round(max(0.0, self.expires_at - time.time()), 1),
             "revoked": self.revoked,
@@ -114,6 +118,8 @@ class SessionStore:
         user_agent: str = "",
         amr: list[str] | None = None,
         mfa_satisfied: bool = False,
+        zone_id: str = "",
+        trust_level: int = 0,
     ) -> Session:
         now = time.time()
         sid = secrets.token_urlsafe(32)
@@ -130,6 +136,8 @@ class SessionStore:
             amr=list(amr or ["pwd"]),
             last_verified_at=now,
             seen_ips=[ip] if ip else [],
+            seen_zones=[zone_id] if zone_id else [],
+            peak_trust_level=trust_level,
         )
         with self._lock:
             self._sessions[sid] = session
@@ -147,12 +155,20 @@ class SessionStore:
         sid = unsign_sid(cookie_value)
         return self.get(sid)
 
-    def touch(self, session: Session, ip: str) -> None:
+    def touch(
+        self, session: Session, ip: str, zone_id: str = "", trust_level: int | None = None
+    ) -> None:
         """Record this request against the session (continuous verification)."""
         with self._lock:
             session.last_verified_at = time.time()
             if ip and ip not in session.seen_ips:
                 session.seen_ips.append(ip)
+            if zone_id and zone_id not in session.seen_zones:
+                session.seen_zones.append(zone_id)
+            # Peak trust only ever rises, so a drop stays visible for the rest
+            # of the session rather than being erased by the new lower value.
+            if trust_level is not None and trust_level > session.peak_trust_level:
+                session.peak_trust_level = trust_level
 
     def satisfy_mfa(self, session: Session) -> None:
         with self._lock:

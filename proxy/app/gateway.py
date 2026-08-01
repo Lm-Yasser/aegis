@@ -34,7 +34,7 @@ HOP_BY_HOP = {
 
 # Anything the proxy asserts downstream. Stripped from the inbound request so a
 # client cannot forge its own identity claims.
-ZTAP_HEADER_PREFIX = "x-ztap-"
+AEGIS_HEADER_PREFIX = "x-aegis-"
 
 _client: httpx.AsyncClient | None = None
 
@@ -62,7 +62,7 @@ def _filter_request_headers(request: Request) -> dict[str, str]:
         lower = key.lower()
         if lower in HOP_BY_HOP:
             continue
-        if lower.startswith(ZTAP_HEADER_PREFIX):
+        if lower.startswith(AEGIS_HEADER_PREFIX):
             continue  # never let a client assert its own identity
         if lower == "cookie":
             value = _strip_session_cookie(value)
@@ -95,15 +95,15 @@ def build_identity_headers(
     decision: Decision,
 ) -> dict[str, str]:
     return {
-        "X-ZTAP-User": username or "anonymous",
-        "X-ZTAP-Groups": ",".join(groups),
-        "X-ZTAP-Risk-Score": str(risk_score),
-        "X-ZTAP-Risk-Band": risk_band,
-        "X-ZTAP-Device-Id": device_id,
-        "X-ZTAP-Device-Compliant": "true" if device_compliant else "false",
-        "X-ZTAP-MFA": "true" if mfa else "false",
-        "X-ZTAP-Rule": decision.rule_id or "none",
-        "X-ZTAP-Resource": decision.resource_id or "none",
+        "X-AEGIS-User": username or "anonymous",
+        "X-AEGIS-Groups": ",".join(groups),
+        "X-AEGIS-Risk-Score": str(risk_score),
+        "X-AEGIS-Risk-Band": risk_band,
+        "X-AEGIS-Device-Id": device_id,
+        "X-AEGIS-Device-Compliant": "true" if device_compliant else "false",
+        "X-AEGIS-MFA": "true" if mfa else "false",
+        "X-AEGIS-Rule": decision.rule_id or "none",
+        "X-AEGIS-Resource": decision.resource_id or "none",
     }
 
 
@@ -144,7 +144,7 @@ async def forward(
         for key, value in upstream_response.headers.items()
         if key.lower() not in HOP_BY_HOP
     }
-    response_headers["X-ZTAP-Proxied"] = resource.id
+    response_headers["X-AEGIS-Proxied"] = resource.id
 
     return Response(
         content=upstream_response.content,

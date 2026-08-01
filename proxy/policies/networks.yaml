@@ -1,0 +1,98 @@
+# =============================================================================
+# Network zone map
+# -----------------------------------------------------------------------------
+# Replaces a binary "on the VPN / not on the VPN" test with named zones, each
+# carrying a trust level and its own risk weight.
+#
+# Two properties matter:
+#
+#   * No zone grants access. A zone contributes a risk weight and can be named
+#     in a policy requirement, but authorization still needs identity, posture
+#     and everything else.
+#
+#   * `require_tunnel: true` means the source address alone is not enough --
+#     the request must also carry tunnel attestation from the VPN terminator.
+#     An address inside a tunnel range WITHOUT that attestation is spoofing,
+#     and is scored worse than plain internet (see `spoofed_zone_penalty`).
+# =============================================================================
+version: 1
+
+# Applied when a request claims an address inside a `require_tunnel` zone but
+# presents no valid tunnel attestation.
+spoofed_zone_penalty: 60
+
+# Zone assigned to any address that matches nothing below.
+default_zone: internet
+
+zones:
+  corporate-vpn:
+    label: Corporate WireGuard tunnel
+    description: Peers terminated by the WireGuard gateway
+    cidrs: [10.13.13.0/24]
+    vpn: true
+    trust: high
+    risk_weight: 0
+    require_tunnel: true
+
+  datacenter:
+    label: Datacenter management network
+    description: Out-of-band management segment
+    cidrs: [172.20.0.0/16]
+    vpn: false
+    trust: high
+    risk_weight: 0
+    require_tunnel: false
+
+  branch-casablanca:
+    label: Casablanca branch LAN
+    description: Wired office network, managed switches
+    cidrs: [192.168.50.0/24]
+    vpn: false
+    trust: medium
+    risk_weight: 8
+    require_tunnel: false
+
+  branch-rabat:
+    label: Rabat branch LAN
+    description: Wired office network, managed switches
+    cidrs: [192.168.60.0/24]
+    vpn: false
+    trust: medium
+    risk_weight: 8
+    require_tunnel: false
+
+  guest-wifi:
+    label: Office guest wireless
+    description: Unsegmented visitor SSID, shared PSK
+    cidrs: [192.168.100.0/24]
+    vpn: false
+    trust: low
+    risk_weight: 25
+    require_tunnel: false
+
+  residential-isp:
+    label: Known residential ISP range
+    description: Home broadband, plausible for remote staff
+    cidrs: [41.92.0.0/16, 105.156.0.0/16]
+    vpn: false
+    trust: low
+    risk_weight: 18
+    require_tunnel: false
+
+  hostile:
+    label: Known-hostile ranges
+    description: Tor exit nodes and bulletproof hosting seen in prior incidents
+    cidrs: [185.220.101.0/24, 45.148.10.0/24, 193.218.118.0/24]
+    vpn: false
+    trust: none
+    risk_weight: 55
+    require_tunnel: false
+
+  internet:
+    label: Unclassified internet
+    description: Anything not matching a known range
+    cidrs: []
+    vpn: false
+    trust: low
+    risk_weight: 20
+    require_tunnel: false

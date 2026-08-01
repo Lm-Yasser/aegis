@@ -2,7 +2,7 @@
 
 ## Request lifecycle
 
-Every request that is not a proxy-owned path (`/login`, `/mfa`, `/_ztap/*`)
+Every request that is not a proxy-owned path (`/login`, `/mfa`, `/_aegis/*`)
 goes through the same seven steps. There is no fast path and no cache.
 
 ```
@@ -22,7 +22,7 @@ goes through the same seven steps. There is no fast path and no cache.
 
 6. AUDIT       One JSONL line with the decision and its full reasoning trace.
 
-7. ACT         allow   → strip client X-ZTAP-*, inject verified identity, forward
+7. ACT         allow   → strip client X-AEGIS-*, inject verified identity, forward
                step_up → 303 to /mfa?next=…
                deny    → 403 with the trace rendered
 ```
@@ -67,12 +67,37 @@ This mirrors how BeyondCorp and Cloudflare Access behave, and it is why
 the engine has to distinguish "only MFA missing" from "MFA and three other
 things missing".
 
+### Network zones, not a VPN boolean
+
+An early version had a single `ip_in_vpn()` predicate. It was too coarse: it made
+"guest wifi in the office lobby" and "a known Tor exit node" score identically,
+and it could not express "the branch LAN is more trusted than home broadband but
+less than the tunnel".
+
+`network.py` resolves a source address to a named zone carrying a trust level
+(`none`/`low`/`medium`/`high`) and its own risk weight. Most-specific prefix
+wins, so a `/24` carve-out beats an enclosing `/16`. Policy can then require
+`zones: [corporate-vpn]`, or `min_trust: high`, rather than a bare boolean.
+
+The important addition is **tunnel attestation**. A zone flagged
+`require_tunnel` is not satisfied by a plausible source address alone — the
+request must also carry an HMAC minted by the VPN terminator over the peer
+address, keyed by the proxy secret. A client cannot forge one.
+
+An address inside a tunnel range *without* that attestation is therefore not
+merely untrusted, it is an active spoofing attempt. It collapses to `none` trust,
+takes a +60 risk weight (worse than plain internet at +20), and a dedicated deny
+rule refuses it outright. Trusting a source IP without attestation is exactly the
+mistake that makes perimeter models fail; making the spoofed case *worse* than
+the honest one is the difference.
+
 ### Network position as a signal, never a gate
 
-`ip_in_vpn()` feeds a +15 risk signal when the client is outside the trusted
-ranges. It is deliberately not a hard requirement anywhere except the admin
-console, where `network: [vpn]` is an explicit defence-in-depth layer *on top
-of* identity, MFA freshness, full device compliance and a risk ceiling of 25.
+Zone membership feeds a risk signal weighted by that zone. It is deliberately
+not a hard requirement anywhere except the admin console, where
+`zones: [corporate-vpn, datacenter]` with `min_trust: high` is an explicit
+defence-in-depth layer *on top of* identity, MFA freshness, full device
+compliance and a risk ceiling of 25.
 
 If VPN membership alone granted anything, this would be a perimeter model
 wearing a Zero Trust label.
@@ -110,7 +135,7 @@ The trust boundary is precise:
 
 | Direction | Handling |
 |---|---|
-| Client → proxy | Every inbound `X-ZTAP-*` header is **dropped**. A client cannot assert its own identity, groups or risk. |
+| Client → proxy | Every inbound `X-AEGIS-*` header is **dropped**. A client cannot assert its own identity, groups or risk. |
 | Client → upstream | The session cookie is **stripped**, so a compromised upstream cannot replay the caller's session. |
 | Proxy → upstream | Verified identity injected: subject, groups, MFA state, risk score and band, device id and compliance, and the granting rule id. |
 | Both directions | Hop-by-hop headers removed per RFC 7230. |
@@ -119,6 +144,31 @@ Upstreams trust these headers because the only route to them is the proxy —
 which the network segmentation enforces, not merely asserts. Take away the
 segmentation and header injection becomes trivially forgeable; the two controls
 depend on each other and are documented as a pair for that reason.
+
+---
+
+## Lab mode and the control centre
+
+The dashboard can change device, source address and tunnel attestation live, and
+policy reacts on the next request. That is a demonstration affordance, and it is
+deliberately fenced off.
+
+`LAB_MODE` in `main.py` gates two headers: `X-Lab-Client-IP` (simulated source
+address) and `X-Lab-Tunnel` (mint a valid tunnel attestation). Outside lab mode
+only the real socket address counts and only a genuine terminator-issued token is
+accepted, **because a client must never be able to describe its own network
+position**. That is the same principle as dropping inbound `X-AEGIS-*` headers,
+applied to the network layer.
+
+Device posture overrides are different in kind: they model an MDM push, which is
+a legitimate control-plane input rather than a client claim. They are held in a
+separate map from the YAML inventory so the declared baseline stays intact and
+`POST /_aegis/posture/reset` drops them in one call.
+
+The reason this matters for the demo: flipping `patched` off and watching the
+admin console close on the next request — with no re-login and no restart — is
+what distinguishes continuous verification from a login-time check. Describing
+it is cheap; showing it is the point.
 
 ---
 
@@ -143,7 +193,7 @@ Two ways to resolve it, neither yet exercised in this repo:
    Requires the `edge` subnet to be routable from the WireGuard container,
    which the fixed `172.28.0.0/16` IPAM block in `docker-compose.yml` provides.
 
-2. **Set `ZTAP_VPN_CIDRS` to the WireGuard container's Docker address.** Simpler,
+2. **Add the WireGuard container's Docker address as a zone in `networks.yaml`.** Simpler,
    but weaker: it proves traffic arrived through the tunnel without
    distinguishing individual peers.
 
@@ -161,6 +211,6 @@ a client must never be able to describe its own network position.
 | Sessions and lockout counters live in process memory | A restart drops all sessions; multiple replicas do not share state | Redis-backed session and counter store |
 | Identities in YAML | No self-service, no password rotation, no federation | Swap `IdentityStore` for OIDC against Keycloak/Authentik |
 | Device posture is a static inventory | Compliance reflects the file, not the endpoint | Consume an MDM API (Intune Graph, Jamf) on a refresh interval |
-| No TLS termination in the proxy | Cookies are `Secure`-flagged only when `ZTAP_COOKIE_SECURE=1` | Front with Caddy/nginx, or add TLS to uvicorn |
+| No TLS termination in the proxy | Cookies are `Secure`-flagged only when `AEGIS_COOKIE_SECURE=1` | Front with Caddy/nginx, or add TLS to uvicorn |
 | Whole request body buffered before forwarding | Large uploads consume proxy memory | Stream with `httpx` `stream=True` and a streaming response |
 | Audit log is append-only on local disk | Log tampering after host compromise is possible | Ship to Loki (already wired) and treat the local file as a buffer |

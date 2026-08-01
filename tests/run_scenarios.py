@@ -23,11 +23,14 @@ import pyotp
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-PROXY = os.getenv("ZTAP_URL", "http://127.0.0.1:8080")
+PROXY = os.getenv("AEGIS_URL", "http://127.0.0.1:8080")
 IDENTITY_FILE = REPO_ROOT / "proxy" / "policies" / "identities.yaml"
 
-VPN_IP = "10.13.13.7"
-INTERNET_IP = "41.92.14.3"
+VPN_IP = "10.13.13.7"        # corporate-vpn zone, requires tunnel attestation
+INTERNET_IP = "41.92.14.3"   # residential-isp zone, low trust
+GUEST_IP = "192.168.100.24"  # guest-wifi zone, low trust
+BRANCH_IP = "192.168.50.11"  # branch-casablanca zone, medium trust
+HOSTILE_IP = "185.220.101.44"  # hostile zone, no trust
 
 GREEN, RED, YELLOW, DIM, RESET = "\033[32m", "\033[31m", "\033[33m", "\033[2m", "\033[0m"
 if os.name == "nt":
@@ -51,16 +54,21 @@ SECRETS = totp_secrets()
 class Actor:
     """One browser-equivalent session."""
 
-    def __init__(self, username: str, password: str, device_id: str, ip: str) -> None:
+    def __init__(
+        self, username: str, password: str, device_id: str, ip: str, *, tunnel: bool = True
+    ) -> None:
         self.username = username
         self.password = password
         self.device_id = device_id
         self.ip = ip
+        # Whether the request carries VPN tunnel attestation. Only meaningful
+        # for addresses inside a zone flagged `require_tunnel`.
+        self.tunnel = tunnel
         self.client = httpx.Client(base_url=PROXY, follow_redirects=False, timeout=10.0)
 
     @property
     def _ctx_headers(self) -> dict[str, str]:
-        headers = {"X-Lab-Client-IP": self.ip}
+        headers = {"X-Lab-Client-IP": self.ip, "X-Lab-Tunnel": "1" if self.tunnel else "0"}
         if self.device_id:
             headers["X-Device-Id"] = self.device_id
         return headers
@@ -73,6 +81,7 @@ class Actor:
                 "password": self.password,
                 "device_id": self.device_id,
                 "lab_ip": self.ip,
+                "lab_tunnel": "1" if self.tunnel else "0",
                 "next": "/",
             },
             headers=self._ctx_headers,
@@ -106,7 +115,7 @@ class Actor:
         return f"HTTP_{response.status_code}"
 
     def whoami(self) -> dict:
-        return self.client.get("/_ztap/whoami", headers=self._ctx_headers).json()
+        return self.client.get("/_aegis/whoami", headers=self._ctx_headers).json()
 
     def close(self) -> None:
         self.client.close()
@@ -127,7 +136,7 @@ class Scenario:
 def admin_hours_window() -> tuple[dtime, dtime] | None:
     """Read the live policy so expectations track configuration, not guesses."""
     try:
-        data = httpx.get(f"{PROXY}/_ztap/policy", timeout=10.0).json()
+        data = httpx.get(f"{PROXY}/_aegis/policy", timeout=10.0).json()
     except httpx.RequestError:
         return None
     for rule in data.get("rules", []):
@@ -154,7 +163,7 @@ def within_admin_hours() -> bool:
 
 def run() -> int:
     try:
-        httpx.get(f"{PROXY}/_ztap/health", timeout=5.0).raise_for_status()
+        httpx.get(f"{PROXY}/_aegis/health", timeout=5.0).raise_for_status()
     except (httpx.RequestError, httpx.HTTPStatusError):
         print(f"{RED}Proxy is not reachable at {PROXY}.{RESET}")
         print("Start it first:  python scripts/run_lab.py")
@@ -177,7 +186,7 @@ def run() -> int:
         if not admin_open:
             print(
                 f"{DIM}  Admin allow-path expectations adjust accordingly. To exercise it,\n"
-                f"  restart with ZTAP_ADMIN_HOURS=00:00-23:59{RESET}"
+                f"  restart with AEGIS_ADMIN_HOURS=00:00-23:59{RESET}"
             )
     print()
 
@@ -342,7 +351,59 @@ def run() -> int:
     )
     unknown_device.close()
 
-    # -- 15. Brute force lockout -------------------------------------------
+    # -- 15. Spoofed tunnel claim ------------------------------------------
+    # Same VPN address, but no attestation: this is forging a network position,
+    # which is scored and treated worse than simply being on the internet.
+    spoofer = Actor("alice", "Alice#Lab2026", "LAPTOP-ALICE-01", VPN_IP, tunnel=False)
+    assert spoofer.login(), "spoofer login failed"
+    check(
+        "VPN address with no tunnel attestation -> intranet",
+        "forging a network position is denied outright, not merely distrusted",
+        DENY,
+        spoofer.visit("/intranet/"),
+    )
+    net = spoofer.whoami()["network"]
+    check(
+        "Spoofed claim is detected as such",
+        "zone resolves but trust collapses to none",
+        True,
+        net["spoofed"] is True and net["trust"] == "none",
+    )
+    spoofer.close()
+
+    # -- 16. Known-hostile source ------------------------------------------
+    hostile = Actor("alice", "Alice#Lab2026", "LAPTOP-ALICE-01", HOSTILE_IP)
+    assert hostile.login(), "hostile-network login failed"
+    check(
+        "Valid credentials from a known-hostile range",
+        "authentication succeeds; every resource is still refused",
+        DENY,
+        hostile.visit("/intranet/"),
+    )
+    hostile.close()
+
+    # -- 17. Zone trust tiers ----------------------------------------------
+    branch = Actor("bob", "Bob#Lab2026", "LAPTOP-BOB-01", BRANCH_IP)
+    assert branch.login() and branch.satisfy_mfa()
+    check(
+        "Bob from the Casablanca branch -> file store",
+        "medium-trust office LAN stays inside the risk ceiling",
+        ALLOW,
+        branch.visit("/files/"),
+    )
+    branch.close()
+
+    guest = Actor("bob", "Bob#Lab2026", "LAPTOP-BOB-01", GUEST_IP)
+    assert guest.login() and guest.satisfy_mfa()
+    check(
+        "Bob from guest wifi -> file store",
+        "same user and device, but the untrusted SSID pushes risk over the ceiling",
+        DENY,
+        guest.visit("/files/"),
+    )
+    guest.close()
+
+    # -- 18. Brute force lockout -------------------------------------------
     attacker = Actor("bob", "wrong-password", "BYOD-CAROL-01", INTERNET_IP)
     for _ in range(6):
         attacker.login()

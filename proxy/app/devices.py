@@ -9,12 +9,15 @@ unknown device is treated as unmanaged rather than being trusted by default.
 from __future__ import annotations
 
 import threading
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import yaml
 
 from .config import settings
+
+# Posture attributes an operator can flip at runtime from the control centre.
+OVERRIDABLE = ("managed", "disk_encryption", "patched", "edr", "quarantined")
 
 
 @dataclass
@@ -80,9 +83,43 @@ UNKNOWN_DEVICE_PREFIX = "unregistered"
 class DeviceRegistry:
     def __init__(self) -> None:
         self._devices: dict[str, DevicePosture] = {}
+        # Runtime posture changes, as an MDM push would arrive. Held separately
+        # from the inventory so the YAML stays the declared baseline and
+        # overrides can be dropped in one call.
+        self._overrides: dict[str, dict[str, bool]] = {}
         self._mtime: float = 0.0
         self._lock = threading.Lock()
         self.reload(force=True)
+
+    # -- runtime overrides -------------------------------------------------
+    def set_override(self, device_id: str, attribute: str, value: bool) -> bool:
+        if attribute not in OVERRIDABLE:
+            return False
+        with self._lock:
+            self._overrides.setdefault(device_id, {})[attribute] = bool(value)
+        return True
+
+    def clear_overrides(self, device_id: str | None = None) -> int:
+        with self._lock:
+            if device_id is None:
+                count = len(self._overrides)
+                self._overrides.clear()
+                return count
+            return 1 if self._overrides.pop(device_id, None) is not None else 0
+
+    def overrides_for(self, device_id: str) -> dict[str, bool]:
+        with self._lock:
+            return dict(self._overrides.get(device_id, {}))
+
+    def all_overrides(self) -> dict[str, dict[str, bool]]:
+        with self._lock:
+            return {k: dict(v) for k, v in self._overrides.items()}
+
+    def _apply_overrides(self, posture: DevicePosture) -> DevicePosture:
+        overrides = self.overrides_for(posture.device_id)
+        if not overrides:
+            return posture
+        return replace(posture, **overrides)
 
     def reload(self, *, force: bool = False) -> None:
         path = settings.device_file
@@ -124,13 +161,14 @@ class DeviceRegistry:
         with self._lock:
             found = self._devices.get(device_id)
         if found:
-            return found
+            return self._apply_overrides(found)
         return DevicePosture(device_id=device_id, label="Unregistered device")
 
     def all_devices(self) -> list[DevicePosture]:
         self.maybe_reload()
         with self._lock:
-            return list(self._devices.values())
+            devices = list(self._devices.values())
+        return [self._apply_overrides(d) for d in devices]
 
     def owned_by(self, username: str) -> list[DevicePosture]:
         return [d for d in self.all_devices() if d.owner == username]

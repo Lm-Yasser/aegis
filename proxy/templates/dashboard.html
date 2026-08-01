@@ -1,179 +1,531 @@
 {% extends "base.html" %}
-{% block title %}Dashboard &middot; ZTAP{% endblock %}
+{% block title %}Dashboard &middot; AEGIS{% endblock %}
 
 {% block body %}
 <div class="wrap grid" style="gap:18px;">
 
-  <div class="grid cols-4">
-    <div class="card tile"><div class="n">{{ stats.allowed }}</div><div class="l">Allowed</div></div>
-    <div class="card tile"><div class="n" style="color:var(--bad);">{{ stats.denied }}</div><div class="l">Denied</div></div>
-    <div class="card tile"><div class="n" style="color:var(--warn);">{{ stats.step_up }}</div><div class="l">Step-up</div></div>
-    <div class="card tile"><div class="n">{{ risk.score }}</div><div class="l">Current risk</div></div>
+  <!-- Stat tiles ---------------------------------------------------------->
+  <div class="grid cols-4 reveal" style="animation-delay:.02s;">
+    <div class="card tile lift">
+      <div class="n" style="color:var(--ok);"    data-live="stats.allowed">{{ stats.allowed }}</div>
+      <div class="l">Allowed</div>
+    </div>
+    <div class="card tile lift">
+      <div class="n" style="color:var(--crit);"  data-live="stats.denied">{{ stats.denied }}</div>
+      <div class="l">Denied</div>
+    </div>
+    <div class="card tile lift">
+      <div class="n" style="color:var(--warn);"  data-live="stats.step_up">{{ stats.step_up }}</div>
+      <div class="l">Step-up</div>
+    </div>
+    <div class="card tile lift">
+      <div class="n" data-live="risk.score" id="risk-tile">{{ risk.score }}</div>
+      <div class="l">Current risk</div>
+    </div>
   </div>
 
-  <div class="grid cols-2">
-    <!-- Identity & context ------------------------------------------------->
-    <div class="card">
+  <!-- Risk ---------------------------------------------------------------->
+  <div class="card reveal" style="animation-delay:.06s;">
+    <h2>
+      Risk score
+      <span class="badge {{ risk.band }}" id="risk-badge"><span class="dot"></span>{{ risk.band }} {{ risk.score }}/100</span>
+      <span class="live" style="margin-left:auto;"><span class="pulse"></span>live</span>
+    </h2>
+    <div class="sub">Recomputed on every request. Change anything below and this reacts immediately &mdash; no re-authentication.</div>
+
+    <div class="meter"><i id="risk-bar" style="width:{{ risk.score }}%;"></i></div>
+    <div class="meter-ticks"><span>0 low</span><span>25</span><span>50</span><span>75</span><span>100 critical</span></div>
+
+    <div class="table-scroll" style="margin-top:16px;">
+      <table>
+        <thead><tr><th style="width:210px;">Signal</th><th style="width:70px;">Weight</th><th>Detail</th></tr></thead>
+        <tbody id="risk-signals">
+          {% for s in risk.signals %}
+            <tr><td class="mono">{{ s.name }}</td><td class="mono" style="color:var(--bad);">+{{ s.weight }}</td>
+                <td style="color:var(--text-2);">{{ s.detail }}</td></tr>
+          {% else %}
+            <tr><td colspan="3" style="color:var(--text-3);">No risk signals. Clean context.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Identity + network --------------------------------------------------->
+  <div class="grid cols-2 reveal" style="animation-delay:.1s;">
+    <div class="card lift">
       <h2>Session context</h2>
-      <div class="sub">Re-evaluated on every single request.</div>
+      <div class="sub">Identity is re-resolved per request; a revoked session dies on the next one.</div>
       <dl class="kv">
         <dt>Subject</dt>
         <dd class="mono">{{ user.username if user else 'anonymous' }}
-          {% if user %}<span style="color:var(--muted);">&mdash; {{ user.display_name }}</span>{% endif %}
-        </dd>
+          {% if user %}<span style="color:var(--text-3);">&mdash; {{ user.display_name }}</span>{% endif %}</dd>
         <dt>Groups</dt><dd class="mono">{{ ctx.groups|join(', ') or '-' }}</dd>
         <dt>Auth methods</dt>
-        <dd class="mono">{{ session.amr|join(' + ') if session else '-' }}
+        <dd class="mono" id="amr">{{ session.amr|join(' + ') if session else '-' }}
           {% if session and not session.mfa_satisfied %}
             <span class="badge medium" style="margin-left:6px;">no MFA</span>
-          {% endif %}
-        </dd>
-        <dt>Source</dt>
-        <dd class="mono">{{ ctx.client_ip or 'unknown' }}
-          {% if ctx.on_vpn %}<span class="badge low">VPN</span>
-          {% else %}<span class="badge neutral">off-VPN</span>{% endif %}
-        </dd>
+          {% else %}
+            <span class="badge low" style="margin-left:6px;">MFA</span>
+          {% endif %}</dd>
         <dt>Session age</dt>
-        <dd class="mono">{{ '%.0f'|format(session.age_seconds) if session else '-' }}s</dd>
-        {% if session and session.seen_ips|length > 1 %}
-          <dt>Seen from</dt>
-          <dd class="mono" style="color:var(--bad);">{{ session.seen_ips|join(', ') }}</dd>
+        <dd class="mono" data-live="session.age_seconds" data-suffix="s">{{ '%.0f'|format(session.age_seconds) if session else '-' }}</dd>
+        {% if session and session.seen_zones|length > 1 %}
+          <dt>Zone history</dt>
+          <dd class="mono" style="color:var(--warn);">{{ session.seen_zones|join(' → ') }}</dd>
         {% endif %}
       </dl>
     </div>
 
-    <!-- Device posture ------------------------------------------------------>
-    <div class="card">
-      <h2>Device posture</h2>
-      <div class="sub">Attested by the inventory, never self-reported by the client.</div>
+    <div class="card lift">
+      <h2>Network position
+        <span class="badge {{ ctx.zone.trust }}-trust" id="zone-badge"><span class="dot"></span>{{ ctx.zone.trust }} trust</span>
+      </h2>
+      <div class="sub">A zone contributes risk and can be named in policy. It never grants access on its own.</div>
       <dl class="kv">
-        <dt>Device</dt><dd class="mono">{{ posture.device_id }}</dd>
-        <dt>Label</dt><dd>{{ posture.label }}</dd>
-        <dt>OS</dt><dd class="mono">{{ posture.os }}</dd>
-        <dt>Registered</dt>
-        <dd>{% if posture.known %}<span class="badge low">yes</span>
-            {% else %}<span class="badge critical">unknown device</span>{% endif %}</dd>
-        <dt>Controls</dt>
-        <dd>
-          {% for c, ok in [('managed', posture.managed), ('encrypted', posture.disk_encryption),
-                            ('patched', posture.patched), ('edr', posture.edr)] %}
-            <span class="badge {{ 'low' if ok else 'high' }}">{{ c }}</span>
-          {% endfor %}
-          {% if posture.quarantined %}<span class="badge critical">quarantined</span>{% endif %}
+        <dt>Zone</dt><dd class="mono" id="zone-id">{{ ctx.zone.zone.id }}</dd>
+        <dt>Label</dt><dd id="zone-label">{{ ctx.zone.zone.label }}</dd>
+        <dt>Source</dt><dd class="mono" id="zone-ip">{{ ctx.zone.client_ip or 'unknown' }}</dd>
+        <dt>Matched</dt><dd class="mono">{{ ctx.zone.matched_cidr or 'no range (fallback)' }}</dd>
+        <dt>Tunnel</dt>
+        <dd id="zone-tunnel">
+          {% if ctx.zone.spoofed %}
+            <span class="badge critical"><span class="dot"></span>spoofed claim</span>
+          {% elif ctx.zone.tunnel_verified %}
+            <span class="badge low"><span class="dot"></span>attested</span>
+          {% elif ctx.zone.zone.require_tunnel %}
+            <span class="badge medium">required, absent</span>
+          {% else %}
+            <span class="badge neutral">not applicable</span>
+          {% endif %}
         </dd>
       </dl>
+      {% if ctx.zone.spoofed %}
+        <div class="alert" style="margin-top:14px;">
+          This address claims the <span class="mono">{{ ctx.zone.zone.id }}</span> range but carries no
+          tunnel attestation. Forging a network position scores worse than having none.
+        </div>
+      {% endif %}
     </div>
   </div>
 
-  <!-- Risk breakdown --------------------------------------------------------->
-  <div class="card">
-    <h2>Risk score &mdash; <span class="badge {{ risk.band }}">{{ risk.band }} {{ risk.score }}/100</span></h2>
-    <div class="sub">Continuous evaluation: this is recomputed per request, not cached from login.</div>
-    <div class="meter" style="margin-bottom:14px;">
-      <i style="width: {{ risk.score }}%; background: {{
-        'var(--ok)' if risk.band == 'low' else
-        'var(--warn)' if risk.band == 'medium' else
-        'var(--bad)' if risk.band == 'high' else 'var(--crit)' }};"></i>
-    </div>
-    {% if risk.signals %}
+  <!-- Resource access ------------------------------------------------------>
+  <div class="card reveal" style="animation-delay:.14s;">
+    <h2>Resource access, right now
+      <span class="live" style="margin-left:auto;"><span class="pulse"></span>live</span>
+    </h2>
+    <div class="sub">What policy would decide for a GET to each resource in your current context.</div>
+    <div class="table-scroll">
       <table>
-        <thead><tr><th style="width:190px;">Signal</th><th style="width:60px;">Weight</th><th>Detail</th></tr></thead>
-        <tbody>
-          {% for s in risk.signals %}
+        <thead><tr><th>Resource</th><th style="width:96px;">Tier</th><th style="width:96px;">Decision</th>
+                   <th>Reason / missing</th><th style="width:64px;"></th></tr></thead>
+        <tbody id="resource-rows">
+          {% for row in access_rows %}
             <tr>
-              <td class="mono">{{ s.name }}</td>
-              <td class="mono">+{{ s.weight }}</td>
-              <td style="color:var(--muted);">{{ s.detail }}</td>
+              <td><span class="mono">{{ row.resource.id }}</span><br>
+                  <span style="color:var(--text-3); font-size:12px;">{{ row.resource.description }}</span></td>
+              <td><span class="badge {{ 'low' if row.resource.sensitivity == 'low'
+                                        else 'medium' if row.resource.sensitivity == 'medium'
+                                        else 'high' if row.resource.sensitivity == 'high'
+                                        else 'critical' }}">{{ row.resource.sensitivity }}</span></td>
+              <td><span class="badge {{ row.decision.effect }}"><span class="dot"></span>{{ row.decision.effect }}</span></td>
+              <td style="color:var(--text-2); font-size:12.5px;">{{ row.decision.reason }}
+                {% if row.decision.unmet %}<br><span class="mono" style="color:var(--bad);">{{ row.decision.unmet|join(', ') }}</span>{% endif %}</td>
+              <td><a href="{{ row.resource.path_prefix }}/">open &rarr;</a></td>
             </tr>
           {% endfor %}
         </tbody>
       </table>
-    {% else %}
-      <div style="color:var(--muted);">No risk signals. Clean context.</div>
-    {% endif %}
+    </div>
   </div>
 
-  <!-- Resource access -------------------------------------------------------->
-  <div class="card">
-    <h2>Resource access, right now</h2>
-    <div class="sub">What policy would decide for a GET to each resource in your current context.</div>
-    <table>
-      <thead>
-        <tr><th>Resource</th><th>Sensitivity</th><th>Decision</th><th>Reason / missing</th><th></th></tr>
-      </thead>
-      <tbody>
-        {% for row in access_rows %}
-          <tr>
-            <td><span class="mono">{{ row.resource.id }}</span><br>
-                <span style="color:var(--muted); font-size:12px;">{{ row.resource.description }}</span></td>
-            <td><span class="badge {{ 'low' if row.resource.sensitivity == 'low'
-                                      else 'medium' if row.resource.sensitivity == 'medium'
-                                      else 'high' if row.resource.sensitivity == 'high'
-                                      else 'critical' }}">{{ row.resource.sensitivity }}</span></td>
-            <td><span class="badge {{ row.decision.effect }}">{{ row.decision.effect }}</span></td>
-            <td style="color:var(--muted); font-size:12.5px;">
-              {{ row.decision.reason }}
-              {% if row.decision.unmet %}
-                <br><span class="mono" style="color:var(--bad);">{{ row.decision.unmet|join(', ') }}</span>
-              {% endif %}
-            </td>
-            <td><a href="{{ row.resource.path_prefix }}/">open &rarr;</a></td>
-          </tr>
-        {% endfor %}
-      </tbody>
-    </table>
+  <!-- ============ CONTROL CENTRE ============ -->
+  <div class="card reveal" style="animation-delay:.18s; border-color:rgba(77,208,225,.28);">
+    <h2><span style="color:var(--accent);">Control centre</span></h2>
+    <div class="sub">
+      Change identity context, network position and device posture live. Every control
+      here takes effect on your <strong>next request</strong> &mdash; nothing re-authenticates,
+      nothing restarts.
+    </div>
+
+    <div class="grid cols-2" style="gap:18px;">
+
+      <!-- Network ---------------------------------------------------------->
+      <div>
+        <div class="section-label">Network position</div>
+        <form id="ctx-form" class="stack">
+          <div>
+            <label for="zone-pick">Jump to a zone</label>
+            <select id="zone-pick">
+              <option value="">-- pick a zone to autofill an address --</option>
+              {% for z in all_zones %}
+                {% if z.cidrs %}
+                  <option value="{{ z.cidrs[0].split('/')[0].rsplit('.',1)[0] }}.7"
+                          data-tunnel="{{ '1' if z.require_tunnel else '0' }}"
+                          {% if z.id == ctx.zone.zone.id %}selected{% endif %}>
+                    {{ z.label }} &mdash; {{ z.trust }} trust (+{{ z.risk_weight }})
+                  </option>
+                {% endif %}
+              {% endfor %}
+            </select>
+          </div>
+
+          <div>
+            <label for="lab_ip">Source address</label>
+            <input id="lab_ip" name="lab_ip" type="text" value="{{ ctx.zone.client_ip }}" placeholder="10.13.13.7">
+          </div>
+
+          <div>
+            <label for="device_id">Device presented</label>
+            <select id="device_id" name="device_id">
+              <option value="">-- unregistered device --</option>
+              {% for d in all_devices %}
+                <option value="{{ d.device_id }}" {% if d.device_id == posture.device_id %}selected{% endif %}>
+                  {{ d.device_id }} &mdash; {{ d.label }}
+                </option>
+              {% endfor %}
+            </select>
+          </div>
+
+          <label class="toggle">
+            <input type="checkbox" id="lab_tunnel" {% if tunnel_on %}checked{% endif %}>
+            <span class="track"></span>
+            <span class="lbl">Tunnel attestation present
+              <span style="color:var(--text-3);">&mdash; off + a VPN address = spoofing</span></span>
+          </label>
+
+          <button type="submit">Apply context</button>
+        </form>
+      </div>
+
+      <!-- Posture ---------------------------------------------------------->
+      <div>
+        <div class="section-label">Device posture &mdash; <span class="mono">{{ posture.device_id }}</span></div>
+        {% if posture.known %}
+          <div class="grid" style="gap:11px;">
+            {% for attr, on in [('managed', posture.managed), ('disk_encryption', posture.disk_encryption),
+                                 ('patched', posture.patched), ('edr', posture.edr)] %}
+              <label class="toggle">
+                <input type="checkbox" class="posture-flag" data-attr="{{ attr }}" {% if on %}checked{% endif %}>
+                <span class="track"></span>
+                <span class="lbl mono">{{ attr }}</span>
+              </label>
+            {% endfor %}
+            <label class="toggle warn">
+              <input type="checkbox" class="posture-flag" data-attr="quarantined" {% if posture.quarantined %}checked{% endif %}>
+              <span class="track"></span>
+              <span class="lbl mono" style="color:var(--bad);">quarantined &mdash; cuts access everywhere</span>
+            </label>
+          </div>
+          <div style="margin-top:14px; display:flex; gap:9px; align-items:center;">
+            <button type="button" class="ghost sm" id="reset-posture">Reset to inventory</button>
+            <span id="override-note" style="font-size:11.5px; color:var(--text-3);">
+              {% if overrides %}{{ overrides|length }} runtime override(s) active{% endif %}
+            </span>
+          </div>
+        {% else %}
+          <div class="note">
+            No registered device presented, so there is no posture to adjust.
+            Pick one on the left &mdash; an unregistered device always scores as unmanaged.
+          </div>
+        {% endif %}
+      </div>
+    </div>
+
+    <!-- What-if ------------------------------------------------------------->
+    <div style="margin-top:22px; padding-top:20px; border-top:1px solid var(--border);">
+      <div class="section-label">What-if simulator</div>
+      <div class="sub" style="margin-bottom:12px;">
+        Evaluate a hypothetical subject, device and network without touching your own session.
+      </div>
+      <form id="whatif-form" style="display:flex; gap:11px; flex-wrap:wrap; align-items:flex-end;">
+        <div style="flex:1 1 150px;">
+          <label for="wi-user">Subject</label>
+          <select id="wi-user">
+            {% for u in all_users %}<option value="{{ u.username }}">{{ u.username }} ({{ u.groups|join(', ') }})</option>{% endfor %}
+          </select>
+        </div>
+        <div style="flex:1 1 180px;">
+          <label for="wi-device">Device</label>
+          <select id="wi-device">
+            <option value="">unregistered</option>
+            {% for d in all_devices %}<option value="{{ d.device_id }}">{{ d.device_id }}</option>{% endfor %}
+          </select>
+        </div>
+        <div style="flex:1 1 140px;">
+          <label for="wi-ip">Source address</label>
+          <input id="wi-ip" type="text" value="10.13.13.7">
+        </div>
+        <label class="toggle" style="padding-bottom:9px;">
+          <input type="checkbox" id="wi-tunnel" checked><span class="track"></span>
+          <span class="lbl">tunnel</span>
+        </label>
+        <button type="submit">Simulate</button>
+      </form>
+      <div id="whatif-out" style="margin-top:14px;"></div>
+    </div>
   </div>
 
-  <!-- Lab controls ----------------------------------------------------------->
-  <div class="card">
-    <h2>Lab controls</h2>
-    <div class="sub">Change your device or source network to watch policy react without re-authenticating.</div>
-    <form method="post" action="/_ztap/simulate" style="display:flex; gap:12px; flex-wrap:wrap; align-items:flex-end;">
-      <div style="flex:1 1 320px;">
-        <label for="device_id">Device presented</label>
-        <select id="device_id" name="device_id">
-          <option value="">-- unregistered device --</option>
-          {% for d in all_devices %}
-            <option value="{{ d.device_id }}" {% if d.device_id == posture.device_id %}selected{% endif %}>
-              {{ d.device_id }} &mdash; {{ d.label }}
-            </option>
+  <!-- Audit ---------------------------------------------------------------->
+  <div class="card reveal" style="animation-delay:.22s;">
+    <h2>Authorization decisions
+      <span class="live" style="margin-left:auto;"><span class="pulse"></span>streaming</span>
+    </h2>
+    <div class="sub">Written as JSONL, ready for Loki without any parsing rules.</div>
+    <div class="table-scroll" style="max-height:380px; overflow-y:auto;">
+      <table>
+        <thead><tr><th style="width:96px;">Time</th><th>Event</th><th>Subject</th>
+                   <th>Resource</th><th>Zone</th><th>Rule</th><th style="width:52px;">Risk</th></tr></thead>
+        <tbody id="audit-rows">
+          {% for e in events %}
+            <tr>
+              <td class="mono" style="color:var(--text-3);">{{ e.ts[11:23] }}</td>
+              <td><span class="badge {{ 'allow' if e.event == 'access.allow'
+                                        else 'deny' if e.event in ('access.deny', 'auth.login_failed', 'auth.mfa_failed')
+                                        else 'step_up' if e.event == 'access.step_up_required'
+                                        else 'neutral' }}">{{ e.event }}</span></td>
+              <td class="mono">{{ e.get('subject', '-') }}</td>
+              <td class="mono">{{ e.get('resource', '-') or '-' }}</td>
+              <td class="mono" style="color:var(--text-3);">{{ e.get('zone', '-') or '-' }}</td>
+              <td class="mono" style="color:var(--text-3);">{{ e.get('rule', '-') or '-' }}</td>
+              <td class="mono">{{ e.get('risk_score', '-') }}</td>
+            </tr>
           {% endfor %}
-        </select>
-      </div>
-      <div style="flex:1 1 220px;">
-        <label for="lab_ip">Simulated source address</label>
-        <input id="lab_ip" name="lab_ip" type="text" value="{{ ctx.client_ip }}" placeholder="10.13.13.7">
-      </div>
-      <button type="submit">Apply</button>
-    </form>
-  </div>
-
-  <!-- Audit ------------------------------------------------------------------>
-  <div class="card">
-    <h2>Recent authorization decisions</h2>
-    <div class="sub">Every decision is written to the audit log as JSONL, ready for Loki.</div>
-    <table>
-      <thead>
-        <tr><th style="width:96px;">Time</th><th>Event</th><th>Subject</th><th>Resource</th>
-            <th>Rule</th><th style="width:52px;">Risk</th></tr>
-      </thead>
-      <tbody>
-        {% for e in events %}
-          <tr>
-            <td class="mono" style="color:var(--muted);">{{ e.ts[11:23] }}</td>
-            <td><span class="badge {{ 'allow' if e.event == 'access.allow'
-                                      else 'deny' if e.event in ('access.deny', 'auth.login_failed', 'auth.mfa_failed')
-                                      else 'step_up' if e.event == 'access.step_up_required'
-                                      else 'neutral' }}">{{ e.event }}</span></td>
-            <td class="mono">{{ e.get('subject', '-') }}</td>
-            <td class="mono">{{ e.get('resource', '-') or '-' }}</td>
-            <td class="mono" style="color:var(--muted);">{{ e.get('rule', '-') or '-' }}</td>
-            <td class="mono">{{ e.get('risk_score', '-') }}</td>
-          </tr>
-        {% endfor %}
-      </tbody>
-    </table>
+        </tbody>
+      </table>
+    </div>
   </div>
 
 </div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(() => {
+  "use strict";
+
+  const $  = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+
+  const bandOf = (n) => n >= 75 ? 'critical' : n >= 50 ? 'high' : n >= 25 ? 'medium' : 'low';
+  const bandColour = { low: 'var(--ok)', medium: 'var(--warn)', high: 'var(--bad)', critical: 'var(--crit)' };
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+  ));
+
+  const eventClass = (e) =>
+    e === 'access.allow' ? 'allow' :
+    ['access.deny', 'auth.login_failed', 'auth.mfa_failed'].includes(e) ? 'deny' :
+    e === 'access.step_up_required' ? 'step_up' : 'neutral';
+
+  // Update a text node only when the value actually changed, and flash it.
+  function setText(el, value) {
+    if (!el) return;
+    const next = String(value);
+    if (el.textContent.trim() === next.trim()) return;
+    el.textContent = next;
+    el.classList.remove('flash');
+    void el.offsetWidth;            // restart the animation
+    el.classList.add('flash');
+  }
+
+  function form(data) {
+    const body = new URLSearchParams();
+    Object.entries(data).forEach(([k, v]) => body.append(k, v));
+    return { method: 'POST', body, headers: { 'Content-Type': 'application/x-www-form-urlencoded' } };
+  }
+
+  // ---- Live refresh ------------------------------------------------------
+  let stalled = 0;
+
+  async function refresh() {
+    let state;
+    try {
+      const res = await fetch('/_aegis/state', { headers: { 'Accept': 'application/json' } });
+      if (!res.ok) throw new Error(res.status);
+      state = await res.json();
+      stalled = 0;
+    } catch {
+      if (++stalled === 3) toast('Lost contact with the proxy', 'bad');
+      return;
+    }
+
+    setText($('[data-live="stats.allowed"]'), state.stats.allowed);
+    setText($('[data-live="stats.denied"]'),  state.stats.denied);
+    setText($('[data-live="stats.step_up"]'), state.stats.step_up);
+    setText($('#risk-tile'), state.risk.score);
+
+    const band = state.risk.band;
+    const bar = $('#risk-bar');
+    if (bar) { bar.style.width = state.risk.score + '%'; bar.style.background = bandColour[band]; }
+    const badge = $('#risk-badge');
+    if (badge) {
+      badge.className = 'badge ' + band;
+      badge.innerHTML = '<span class="dot"></span>' + esc(band) + ' ' + state.risk.score + '/100';
+    }
+    const riskTile = $('#risk-tile');
+    if (riskTile) riskTile.style.color = bandColour[band];
+
+    const signals = $('#risk-signals');
+    if (signals) {
+      signals.innerHTML = state.risk.signals.length
+        ? state.risk.signals.map(s => `<tr><td class="mono">${esc(s.name)}</td>
+            <td class="mono" style="color:var(--bad);">+${s.weight}</td>
+            <td style="color:var(--text-2);">${esc(s.detail)}</td></tr>`).join('')
+        : '<tr><td colspan="3" style="color:var(--text-3);">No risk signals. Clean context.</td></tr>';
+    }
+
+    const net = state.network;
+    setText($('#zone-id'), net.zone);
+    setText($('#zone-label'), net.label);
+    setText($('#zone-ip'), net.client_ip || 'unknown');
+    const zb = $('#zone-badge');
+    if (zb) {
+      zb.className = 'badge ' + net.trust + '-trust';
+      zb.innerHTML = '<span class="dot"></span>' + esc(net.trust) + ' trust';
+    }
+    const zt = $('#zone-tunnel');
+    if (zt) {
+      zt.innerHTML = net.spoofed
+        ? '<span class="badge critical"><span class="dot"></span>spoofed claim</span>'
+        : net.tunnel_verified
+          ? '<span class="badge low"><span class="dot"></span>attested</span>'
+          : '<span class="badge neutral">not applicable</span>';
+    }
+
+    const rows = $('#resource-rows');
+    if (rows) {
+      rows.innerHTML = state.resources.map(r => {
+        const tier = r.sensitivity === 'low' ? 'low' : r.sensitivity === 'medium' ? 'medium'
+                   : r.sensitivity === 'high' ? 'high' : 'critical';
+        return `<tr>
+          <td><span class="mono">${esc(r.id)}</span><br>
+              <span style="color:var(--text-3); font-size:12px;">${esc(r.description)}</span></td>
+          <td><span class="badge ${tier}">${esc(r.sensitivity)}</span></td>
+          <td><span class="badge ${esc(r.effect)}"><span class="dot"></span>${esc(r.effect)}</span></td>
+          <td style="color:var(--text-2); font-size:12.5px;">${esc(r.reason)}
+            ${r.unmet.length ? `<br><span class="mono" style="color:var(--bad);">${esc(r.unmet.join(', '))}</span>` : ''}</td>
+          <td><a href="${esc(r.path_prefix)}/">open &rarr;</a></td></tr>`;
+      }).join('');
+    }
+
+    const audit = $('#audit-rows');
+    if (audit) {
+      audit.innerHTML = state.events.map(e => `<tr>
+        <td class="mono" style="color:var(--text-3);">${esc((e.ts || '').slice(11, 23))}</td>
+        <td><span class="badge ${eventClass(e.event)}">${esc(e.event)}</span></td>
+        <td class="mono">${esc(e.subject || '-')}</td>
+        <td class="mono">${esc(e.resource || '-')}</td>
+        <td class="mono" style="color:var(--text-3);">${esc(e.zone || '-')}</td>
+        <td class="mono" style="color:var(--text-3);">${esc(e.rule || '-')}</td>
+        <td class="mono">${esc(e.risk_score ?? '-')}</td></tr>`).join('');
+    }
+
+    const note = $('#override-note');
+    if (note) {
+      const n = Object.keys(state.device_overrides || {}).length;
+      note.textContent = n ? `${n} runtime override(s) active` : '';
+    }
+  }
+
+  // ---- Context form ------------------------------------------------------
+  const zonePick = $('#zone-pick');
+  if (zonePick) {
+    zonePick.addEventListener('change', () => {
+      const opt = zonePick.selectedOptions[0];
+      if (!opt || !opt.value) return;
+      $('#lab_ip').value = opt.value;
+      $('#lab_tunnel').checked = opt.dataset.tunnel === '1';
+    });
+  }
+
+  const ctxForm = $('#ctx-form');
+  if (ctxForm) {
+    ctxForm.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const res = await fetch('/_aegis/simulate', form({
+        device_id: $('#device_id').value,
+        lab_ip: $('#lab_ip').value,
+        lab_tunnel: $('#lab_tunnel').checked ? '1' : '0',
+        ajax: '1',
+      }));
+      const data = await res.json();
+      const z = data.network;
+      toast(z.spoofed ? `Now claiming ${z.zone} with no attestation — spoofing`
+                      : `Now in ${z.label} (${z.trust} trust)`,
+            z.spoofed ? 'bad' : 'ok');
+      refresh();
+    });
+  }
+
+  // ---- Posture toggles ---------------------------------------------------
+  $$('.posture-flag').forEach(box => {
+    box.addEventListener('change', async () => {
+      const deviceId = $('#device_id').value;
+      if (!deviceId) { toast('Pick a registered device first', 'bad'); box.checked = !box.checked; return; }
+      await fetch('/_aegis/posture', form({
+        device_id: deviceId, attribute: box.dataset.attr, value: box.checked ? '1' : '0',
+      }));
+      toast(`${box.dataset.attr} → ${box.checked}`, box.dataset.attr === 'quarantined' && box.checked ? 'bad' : 'ok');
+      refresh();
+    });
+  });
+
+  const resetBtn = $('#reset-posture');
+  if (resetBtn) {
+    resetBtn.addEventListener('click', async () => {
+      await fetch('/_aegis/posture/reset', form({ device_id: $('#device_id').value }));
+      toast('Posture reset to the inventory baseline', 'ok');
+      setTimeout(() => location.reload(), 400);
+    });
+  }
+
+  // ---- What-if -----------------------------------------------------------
+  const wiForm = $('#whatif-form');
+  if (wiForm) {
+    wiForm.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const res = await fetch('/_aegis/simulate/whatif', form({
+        username: $('#wi-user').value,
+        device_id: $('#wi-device').value,
+        client_ip: $('#wi-ip').value,
+        tunnel: $('#wi-tunnel').checked ? '1' : '0',
+      }));
+      if (!res.ok) { toast('Simulation failed', 'bad'); return; }
+      const data = await res.json();
+
+      const byResource = {};
+      data.results.forEach(r => {
+        byResource[r.resource] ??= { sensitivity: r.sensitivity };
+        byResource[r.resource][r.mfa ? 'withMfa' : 'noMfa'] = r;
+      });
+
+      const cell = (r) => r
+        ? `<span class="badge ${esc(r.effect)}"><span class="dot"></span>${esc(r.effect)}</span>
+           ${r.unmet.length ? `<br><span class="mono" style="color:var(--text-3); font-size:11px;">${esc(r.unmet.join(', '))}</span>` : ''}`
+        : '-';
+
+      $('#whatif-out').innerHTML = `
+        <div class="note" style="margin-bottom:11px;">
+          <span class="mono">${esc(data.subject.username)}</span> (${esc(data.subject.groups.join(', ') || 'no groups')})
+          on <span class="mono">${esc(data.device.device_id)}</span>
+          from <span class="mono">${esc(data.network.client_ip)}</span>
+          &rarr; <strong>${esc(data.network.label)}</strong>, ${esc(data.network.trust)} trust
+          ${data.network.spoofed ? ' <span class="badge critical">spoofed</span>' : ''}
+        </div>
+        <div class="table-scroll"><table>
+          <thead><tr><th>Resource</th><th style="width:200px;">Password only</th>
+                     <th style="width:200px;">With second factor</th></tr></thead>
+          <tbody>${Object.entries(byResource).map(([id, r]) => `
+            <tr><td class="mono">${esc(id)}</td><td>${cell(r.noMfa)}</td><td>${cell(r.withMfa)}</td></tr>
+          `).join('')}</tbody>
+        </table></div>`;
+    });
+  }
+
+  // ---- Poll --------------------------------------------------------------
+  setInterval(refresh, 3000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+})();
+</script>
 {% endblock %}

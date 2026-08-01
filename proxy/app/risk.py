@@ -7,13 +7,13 @@ or its device drops out of compliance, and policy reacts immediately.
 
 from __future__ import annotations
 
-import ipaddress
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
 from .config import settings
 from .devices import DevicePosture
+from .network import ZoneMatch
 from .session import Session
 
 
@@ -49,27 +49,11 @@ class RiskAssessment:
         }
 
 
-def ip_in_vpn(ip: str) -> bool:
-    if not ip:
-        return False
-    try:
-        addr = ipaddress.ip_address(ip)
-    except ValueError:
-        return False
-    for cidr in settings.vpn_cidrs:
-        try:
-            if addr in ipaddress.ip_network(cidr, strict=False):
-                return True
-        except ValueError:
-            continue
-    return False
-
-
 def assess(
     *,
     session: Session | None,
     posture: DevicePosture,
-    client_ip: str,
+    zone: ZoneMatch,
     username: str | None = None,
     recent_auth_failures: int = 0,
     now: datetime | None = None,
@@ -104,9 +88,22 @@ def assess(
         )
 
     # -- Network location --------------------------------------------------
-    # Being off-VPN is a risk *signal*, never a hard gate on its own.
-    if not ip_in_vpn(client_ip):
-        add("off_trusted_network", 15, f"Client {client_ip} is outside the VPN ranges")
+    # Location is a risk *signal*, never a gate on its own. The weight comes
+    # from the zone map, so guest wifi and a known Tor exit score differently.
+    client_ip = zone.client_ip
+    if zone.spoofed:
+        add(
+            "tunnel_attestation_missing",
+            zone.effective_weight,
+            f"{client_ip} claims the '{zone.zone.id}' tunnel range but presented "
+            "no valid attestation",
+        )
+    elif zone.effective_weight:
+        add(
+            f"network_zone_{zone.zone.trust}_trust",
+            zone.effective_weight,
+            f"Source is in '{zone.zone.label}' ({zone.zone.trust} trust)",
+        )
 
     # -- Session integrity -------------------------------------------------
     if session:
@@ -119,6 +116,18 @@ def assess(
                 40,
                 f"Session previously seen from {', '.join(other_ips[:3])}",
             )
+        # Moving to a less trusted zone mid-session is a stronger signal than
+        # simply starting there, and stronger still the further trust falls.
+        prior_zones = [z for z in session.seen_zones if z != zone.zone.id]
+        if prior_zones:
+            drop = session.peak_trust_level - zone.trust_level
+            if drop > 0:
+                add(
+                    "trust_level_drop",
+                    15 * drop,
+                    f"Session began in a more trusted zone ({', '.join(prior_zones[:3])}) "
+                    f"and moved to '{zone.zone.id}'",
+                )
         if session.age_seconds > settings.session_ttl_seconds * 0.75:
             add("session_near_expiry", 5, "Session is late in its lifetime")
 

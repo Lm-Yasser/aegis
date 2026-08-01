@@ -1,9 +1,9 @@
-"""Runtime configuration for the Zero Trust Access Proxy (ZTAP)."""
+"""Runtime configuration for the Zero Trust Access Proxy (AEGIS)."""
 
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -33,51 +33,45 @@ class Settings:
 
     # --- Secrets -----------------------------------------------------------
     # Dev default exists only so the lab boots out of the box. Anything that
-    # leaves a laptop must set ZTAP_SECRET_KEY explicitly.
-    secret_key: str = os.getenv("ZTAP_SECRET_KEY", "dev-only-insecure-change-me")
+    # leaves a laptop must set AEGIS_SECRET_KEY explicitly.
+    secret_key: str = os.getenv("AEGIS_SECRET_KEY", "dev-only-insecure-change-me")
 
     # --- Session lifetime --------------------------------------------------
-    session_ttl_seconds: int = _env_int("ZTAP_SESSION_TTL", 3600)
+    session_ttl_seconds: int = _env_int("AEGIS_SESSION_TTL", 3600)
     # Continuous verification: even a valid session is re-checked this often
     # against live policy, posture and risk. This is the "never trust" clock.
-    reverify_interval_seconds: int = _env_int("ZTAP_REVERIFY_INTERVAL", 300)
-    mfa_challenge_ttl_seconds: int = _env_int("ZTAP_MFA_TTL", 300)
+    reverify_interval_seconds: int = _env_int("AEGIS_REVERIFY_INTERVAL", 300)
+    mfa_challenge_ttl_seconds: int = _env_int("AEGIS_MFA_TTL", 300)
 
     # --- Cookies -----------------------------------------------------------
-    session_cookie: str = "ztap_session"
-    device_cookie: str = "ztap_device"
-    cookie_secure: bool = _env_bool("ZTAP_COOKIE_SECURE", False)
+    session_cookie: str = "aegis_session"
+    device_cookie: str = "aegis_device"
+    cookie_secure: bool = _env_bool("AEGIS_COOKIE_SECURE", False)
 
     # --- Policy sources ----------------------------------------------------
     policy_file: Path = POLICY_DIR / "policies.yaml"
     identity_file: Path = POLICY_DIR / "identities.yaml"
     device_file: Path = POLICY_DIR / "devices.yaml"
+    network_file: Path = POLICY_DIR / "networks.yaml"
     # Hot-reload policy on every request. Great for demos, and it proves the
     # control plane is decoupled from the data plane.
-    policy_hot_reload: bool = _env_bool("ZTAP_POLICY_HOT_RELOAD", True)
+    policy_hot_reload: bool = _env_bool("AEGIS_POLICY_HOT_RELOAD", True)
 
     # --- Brute force protection -------------------------------------------
-    max_failed_logins: int = _env_int("ZTAP_MAX_FAILED_LOGINS", 5)
-    lockout_seconds: int = _env_int("ZTAP_LOCKOUT_SECONDS", 300)
+    max_failed_logins: int = _env_int("AEGIS_MAX_FAILED_LOGINS", 5)
+    lockout_seconds: int = _env_int("AEGIS_LOCKOUT_SECONDS", 300)
 
-    # --- Trusted networks --------------------------------------------------
-    # NOTE: being inside these ranges NEVER grants access on its own. It is one
-    # signal feeding the risk score, nothing more. That distinction is the
-    # whole point of Zero Trust versus a classic perimeter VPN.
-    vpn_cidrs: tuple[str, ...] = field(
-        default_factory=lambda: tuple(
-            c.strip()
-            for c in os.getenv("ZTAP_VPN_CIDRS", "10.13.13.0/24").split(",")
-            if c.strip()
-        )
-    )
+    # NOTE: trusted network ranges are no longer configured here. They live in
+    # policies/networks.yaml as named zones with trust levels and risk weights,
+    # because "on the VPN or not" was too coarse to express the difference
+    # between guest wifi and a known-hostile range.
 
     # --- Audit -------------------------------------------------------------
-    audit_log_path: Path = Path(os.getenv("ZTAP_AUDIT_LOG", str(BASE_DIR / "audit.log")))
-    audit_to_stdout: bool = _env_bool("ZTAP_AUDIT_STDOUT", True)
+    audit_log_path: Path = Path(os.getenv("AEGIS_AUDIT_LOG", str(BASE_DIR / "audit.log")))
+    audit_to_stdout: bool = _env_bool("AEGIS_AUDIT_STDOUT", True)
 
     # --- Upstream ----------------------------------------------------------
-    upstream_timeout_seconds: float = float(os.getenv("ZTAP_UPSTREAM_TIMEOUT", "15"))
+    upstream_timeout_seconds: float = float(os.getenv("AEGIS_UPSTREAM_TIMEOUT", "15"))
 
     @property
     def is_dev_secret(self) -> bool:

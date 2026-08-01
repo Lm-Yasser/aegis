@@ -199,7 +199,7 @@ class IdentityStore:
         return pyotp.TOTP(user.totp_secret).verify(code, valid_window=1)
 
     @staticmethod
-    def provisioning_uri(user: User, issuer: str = "ZTAP Lab") -> str | None:
+    def provisioning_uri(user: User, issuer: str = "AEGIS Lab") -> str | None:
         if not user.totp_secret:
             return None
         return pyotp.TOTP(user.totp_secret).provisioning_uri(
@@ -211,7 +211,7 @@ class IdentityStore:
         """Lab convenience: show the expected code so the demo needs no phone."""
         if not user.totp_secret:
             return None
-        if os.getenv("ZTAP_REVEAL_TOTP", "1").lower() in {"1", "true", "yes"}:
+        if os.getenv("AEGIS_REVEAL_TOTP", "1").lower() in {"1", "true", "yes"}:
             return pyotp.TOTP(user.totp_secret).now()
         return None
 

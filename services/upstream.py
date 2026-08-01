@@ -2,7 +2,7 @@
 
 One module backs all three internal apps; the SERVICE_NAME env var selects the
 persona. Each instance deliberately implements **no authentication of its own**
--- it consumes the verified identity the proxy injects as X-ZTAP-* headers.
+-- it consumes the verified identity the proxy injects as X-AEGIS-* headers.
 
 That is the point of an identity-aware proxy: the application stops carrying
 authorization logic, and it is never reachable except through the proxy (which
@@ -101,7 +101,7 @@ PAGE = """<!doctype html>
       <p style="color:#8b949e; font-size:12px; margin:12px 0 0;">
         This service performs no authentication. It trusts these headers because
         the only route to it is through the proxy &mdash; enforced by network
-        segmentation, and the proxy strips any client-supplied X-ZTAP-* header
+        segmentation, and the proxy strips any client-supplied X-AEGIS-* header
         before forwarding.
       </p>
     </div>
@@ -110,7 +110,7 @@ PAGE = """<!doctype html>
 
 
 def _identity_block(request: Request) -> str:
-    user = request.headers.get("x-ztap-user")
+    user = request.headers.get("x-aegis-user")
     if not user:
         return (
             '<div class="warn"><strong>Reached without the proxy.</strong> '
@@ -118,11 +118,11 @@ def _identity_block(request: Request) -> str:
             "service sits on an isolated network and this request could not "
             "have arrived at all.</div>"
         )
-    groups = request.headers.get("x-ztap-groups", "")
-    risk = request.headers.get("x-ztap-risk-score", "?")
-    band = request.headers.get("x-ztap-risk-band", "?")
-    rule = request.headers.get("x-ztap-rule", "?")
-    mfa = request.headers.get("x-ztap-mfa", "false")
+    groups = request.headers.get("x-aegis-groups", "")
+    risk = request.headers.get("x-aegis-risk-score", "?")
+    band = request.headers.get("x-aegis-risk-band", "?")
+    rule = request.headers.get("x-aegis-rule", "?")
+    mfa = request.headers.get("x-aegis-mfa", "false")
     return (
         f'<div class="card"><h2>Verified caller</h2>'
         f'<table><tbody>'
@@ -152,7 +152,7 @@ async def index(request: Request, path: str = ""):
     headers = "".join(
         f'<tr><td class="mono">{k}</td><td class="mono" style="color:#8b949e;">{v}</td></tr>'
         for k, v in sorted(request.headers.items())
-        if k.lower().startswith(("x-ztap-", "x-forwarded-"))
+        if k.lower().startswith(("x-aegis-", "x-forwarded-"))
     ) or '<tr><td colspan="2" style="color:#8b949e;">none</td></tr>'
 
     return HTMLResponse(
@@ -179,8 +179,8 @@ async def mutate(request: Request, path: str = ""):
             "service": SERVICE_NAME,
             "action": request.method,
             "path": "/" + path,
-            "performed_by": request.headers.get("x-ztap-user", "anonymous"),
-            "granted_by_rule": request.headers.get("x-ztap-rule", "none"),
+            "performed_by": request.headers.get("x-aegis-user", "anonymous"),
+            "granted_by_rule": request.headers.get("x-aegis-rule", "none"),
             "at": datetime.now().isoformat(timespec="seconds"),
         }
     )

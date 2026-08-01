@@ -1,4 +1,4 @@
-"""Zero Trust Access Proxy (ZTAP) - control plane + data plane.
+"""Zero Trust Access Proxy (AEGIS) - control plane + data plane.
 
 Request lifecycle for anything that is not a proxy-owned path:
 
@@ -14,6 +14,7 @@ from __future__ import annotations
 import secrets
 import time
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from typing import Any
 from urllib.parse import quote, urlparse
 
@@ -23,16 +24,17 @@ from fastapi.templating import Jinja2Templates
 
 from . import audit, gateway
 from .config import BASE_DIR, settings
-from .devices import devices
+from .devices import OVERRIDABLE, devices
 from .identity import hash_password, identities, verify_password
+from .network import ZoneMatch, issue_tunnel_token, networks
 from .policy import ALLOW, DENY, STEP_UP, RequestContext, Resource, policy
-from .risk import assess, ip_in_vpn
+from .risk import assess
 from .session import Session, sessions, sign_sid
 
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
 
 # Paths the proxy serves itself; never forwarded to an upstream.
-RESERVED_PREFIXES = ("/login", "/logout", "/mfa", "/_ztap", "/static", "/favicon.ico")
+RESERVED_PREFIXES = ("/login", "/logout", "/mfa", "/_aegis", "/static", "/favicon.ico")
 
 LAB_MODE = True  # enables the simulated-network and device pickers
 
@@ -47,11 +49,11 @@ async def lifespan(_: FastAPI):
         "proxy.start",
         resources=[r.id for r in policy.all_resources()],
         rules=len(policy.all_rules()),
-        vpn_cidrs=list(settings.vpn_cidrs),
+        zones=[z.id for z in networks.all_zones()],
     )
     if settings.is_dev_secret:
-        print("[ztap] WARNING: using the built-in development secret key.")
-        print("[ztap]          Set ZTAP_SECRET_KEY before exposing this anywhere.")
+        print("[aegis] WARNING: using the built-in development secret key.")
+        print("[aegis]          Set AEGIS_SECRET_KEY before exposing this anywhere.")
     yield
     await gateway.close_client()
     audit.record("proxy.stop")
@@ -62,8 +64,8 @@ app = FastAPI(
     description="Identity-aware proxy enforcing per-request authorization",
     version="1.0.0",
     lifespan=lifespan,
-    docs_url="/_ztap/docs",
-    openapi_url="/_ztap/openapi.json",
+    docs_url="/_aegis/docs",
+    openapi_url="/_aegis/openapi.json",
 )
 
 
@@ -73,16 +75,39 @@ app = FastAPI(
 def client_ip(request: Request) -> str:
     """Resolve the caller's address.
 
-    In lab mode a simulated address may be supplied so the VPN-vs-internet
-    difference can be demonstrated without standing WireGuard up first. This is
-    deliberately gated: outside lab mode only the real socket address counts,
-    because a client must never be able to describe its own network position.
+    In lab mode a simulated address may be supplied so the zone model can be
+    demonstrated without standing WireGuard up first. This is deliberately
+    gated: outside lab mode only the real socket address counts, because a
+    client must never be able to describe its own network position.
     """
     if LAB_MODE:
-        simulated = request.headers.get("x-lab-client-ip") or request.cookies.get("ztap_lab_ip")
+        simulated = request.headers.get("x-lab-client-ip") or request.cookies.get("aegis_lab_ip")
         if simulated:
             return simulated.strip()
     return request.client.host if request.client else ""
+
+
+def tunnel_token_for(request: Request, ip: str) -> str | None:
+    """Attestation proving the request really came through the VPN terminator.
+
+    In production the WireGuard sidecar attaches this and the client never sees
+    it. In lab mode a toggle mints a valid one, so the difference between "an
+    address in the tunnel range" and "actually through the tunnel" can be
+    demonstrated in both directions -- including the spoofing case.
+    """
+    supplied = request.headers.get("x-tunnel-token")
+    if supplied:
+        return supplied
+    if LAB_MODE:
+        toggled = request.headers.get("x-lab-tunnel") or request.cookies.get("aegis_lab_tunnel")
+        if str(toggled).strip() in {"1", "true", "on", "yes"}:
+            return issue_tunnel_token(ip)
+    return None
+
+
+def resolve_zone(request: Request) -> ZoneMatch:
+    ip = client_ip(request)
+    return networks.resolve(ip, tunnel_token=tunnel_token_for(request, ip))
 
 
 def device_id_for(request: Request) -> str:
@@ -100,14 +125,14 @@ def build_context(
     path: str,
     method: str | None = None,
 ) -> tuple[RequestContext, Any, Any]:
-    ip = client_ip(request)
+    zone = resolve_zone(request)
     posture = devices.lookup(device_id_for(request))
     user = identities.get(session.username) if session else None
 
     risk = assess(
         session=session,
         posture=posture,
-        client_ip=ip,
+        zone=zone,
         username=user.username if user else None,
         recent_auth_failures=identities.recent_failure_count(user.username) if user else 0,
     )
@@ -122,10 +147,14 @@ def build_context(
         mfa_age_seconds=(time.time() - session.mfa_at) if (session and session.mfa_at) else 1e9,
         risk=risk,
         posture=posture,
-        client_ip=ip,
-        on_vpn=ip_in_vpn(ip),
+        zone=zone,
     )
     return ctx, posture, risk
+
+
+def _ctx_for(base: RequestContext, *, method: str, path: str) -> RequestContext:
+    """Re-target a context at a different method/path, keeping the subject."""
+    return replace(base, method=method.upper(), path=path)
 
 
 def current_session(request: Request) -> Session | None:
@@ -172,8 +201,9 @@ async def login_form(request: Request, next: str = "/", error: str | None = None
             "error": error,
             "devices": devices.all_devices(),
             "selected_device": device_id_for(request),
-            "lab_ip": request.cookies.get("ztap_lab_ip", ""),
-            "vpn_cidrs": settings.vpn_cidrs,
+            "lab_ip": request.cookies.get("aegis_lab_ip", ""),
+            "lab_tunnel": request.cookies.get("aegis_lab_tunnel", "") in {"1", "true", "on"},
+            "zones": networks.all_zones(),
         },
     )
 
@@ -185,10 +215,13 @@ async def login_submit(
     password: str = Form(...),
     device_id: str = Form(""),
     lab_ip: str = Form(""),
+    lab_tunnel: str = Form(""),
     next: str = Form("/"),
 ):
     target = safe_next(next)
     ip = lab_ip.strip() or client_ip(request)
+    tunnel_on = lab_tunnel.strip() in {"1", "true", "on", "yes"}
+    zone = networks.resolve(ip, tunnel_token=issue_tunnel_token(ip) if tunnel_on else None)
 
     locked, remaining = identities.is_locked(username)
     if locked:
@@ -232,6 +265,8 @@ async def login_submit(
         user_agent=request.headers.get("user-agent", ""),
         amr=["pwd"],
         mfa_satisfied=False,
+        zone_id=zone.zone.id,
+        trust_level=zone.trust_level,
     )
     posture = devices.lookup(session.device_id)
     audit.record(
@@ -239,6 +274,9 @@ async def login_submit(
         subject=user.username,
         session=session.sid[:8],
         client_ip=ip,
+        zone=zone.zone.id,
+        zone_trust=zone.trust,
+        tunnel_verified=zone.tunnel_verified,
         device_id=session.device_id or None,
         device_known=posture.known,
         groups=user.groups,
@@ -252,7 +290,10 @@ async def login_submit(
             settings.device_cookie, device_id, httponly=False, samesite="lax", path="/"
         )
     if lab_ip.strip():
-        response.set_cookie("ztap_lab_ip", lab_ip.strip(), httponly=False, samesite="lax", path="/")
+        response.set_cookie("aegis_lab_ip", lab_ip.strip(), httponly=False, samesite="lax", path="/")
+    response.set_cookie(
+        "aegis_lab_tunnel", "1" if tunnel_on else "0", httponly=False, samesite="lax", path="/"
+    )
     return response
 
 
@@ -346,7 +387,7 @@ async def logout(request: Request):
 # --------------------------------------------------------------------------
 # Control-plane endpoints
 # --------------------------------------------------------------------------
-@app.get("/_ztap/health")
+@app.get("/_aegis/health")
 async def health():
     return {
         "status": "ok",
@@ -357,7 +398,7 @@ async def health():
     }
 
 
-@app.get("/_ztap/whoami")
+@app.get("/_aegis/whoami")
 async def whoami(request: Request):
     session = current_session(request)
     ctx, posture, risk = build_context(request, session=session, path="/")
@@ -368,11 +409,11 @@ async def whoami(request: Request):
         "session": session.public() if session else None,
         "device": posture.as_dict(),
         "risk": risk.as_dict(),
-        "network": {"client_ip": ctx.client_ip, "on_vpn": ctx.on_vpn},
+        "network": ctx.zone.as_dict(),
     }
 
 
-@app.get("/_ztap/access")
+@app.get("/_aegis/access")
 async def access_preview(request: Request):
     """What can the current subject reach right now, and why not otherwise."""
     session = current_session(request)
@@ -393,7 +434,153 @@ async def access_preview(request: Request):
     return {"results": results}
 
 
-@app.get("/_ztap/policy")
+@app.get("/_aegis/state")
+async def live_state(request: Request):
+    """Everything the dashboard needs, in one poll -- no page reload required."""
+    session = current_session(request)
+    ctx, posture, risk = build_context(request, session=session, path="/", method="GET")
+    user = identities.get(session.username) if session else None
+
+    resources = []
+    for resource in policy.all_resources():
+        decision = policy.evaluate(resource, _ctx_for(ctx, method="GET", path="/"))
+        resources.append(
+            {
+                "id": resource.id,
+                "description": resource.description,
+                "sensitivity": resource.sensitivity,
+                "path_prefix": resource.path_prefix,
+                "effect": decision.effect,
+                "reason": decision.reason,
+                "unmet": decision.unmet,
+                "rule": decision.rule_id,
+            }
+        )
+
+    return {
+        "authenticated": ctx.authenticated,
+        "user": user.public() if user else None,
+        "session": session.public() if session else None,
+        "device": posture.as_dict(),
+        "device_overrides": devices.overrides_for(posture.device_id),
+        "network": ctx.zone.as_dict(),
+        "risk": risk.as_dict(),
+        "resources": resources,
+        "stats": audit.stats(),
+        "events": audit.recent(limit=30),
+    }
+
+
+@app.get("/_aegis/zones")
+async def list_zones():
+    return {"zones": [z.as_dict() for z in networks.all_zones()]}
+
+
+@app.post("/_aegis/posture")
+async def set_posture(
+    request: Request,
+    device_id: str = Form(...),
+    attribute: str = Form(...),
+    value: str = Form(...),
+):
+    """Push a posture change, as an MDM signal would.
+
+    Takes effect on the caller's very next request -- the point being that
+    posture is re-read per request rather than cached at login.
+    """
+    if attribute not in OVERRIDABLE:
+        return JSONResponse(
+            {"error": f"attribute must be one of {list(OVERRIDABLE)}"}, status_code=400
+        )
+    enabled = value.strip().lower() in {"1", "true", "on", "yes"}
+    devices.set_override(device_id, attribute, enabled)
+    audit.record(
+        "posture.changed",
+        device_id=device_id,
+        attribute=attribute,
+        value=enabled,
+        source="control_centre",
+    )
+    return {"device_id": device_id, "overrides": devices.overrides_for(device_id)}
+
+
+@app.post("/_aegis/posture/reset")
+async def reset_posture(device_id: str = Form("")):
+    cleared = devices.clear_overrides(device_id or None)
+    audit.record("posture.reset", device_id=device_id or "*", cleared=cleared)
+    return {"cleared": cleared}
+
+
+@app.post("/_aegis/simulate/whatif")
+async def what_if(
+    request: Request,
+    username: str = Form(...),
+    device_id: str = Form(""),
+    client_ip: str = Form(""),
+    tunnel: str = Form(""),
+    resource_id: str = Form(""),
+    method: str = Form("GET"),
+):
+    """Evaluate a hypothetical context without touching the live session.
+
+    Answers "what would happen if Carol tried this from guest wifi?" without
+    logging anyone out or mutating any state.
+    """
+    user = identities.get(username)
+    if not user:
+        return JSONResponse({"error": f"unknown user '{username}'"}, status_code=404)
+
+    tunnel_on = tunnel.strip().lower() in {"1", "true", "on", "yes"}
+    zone = networks.resolve(
+        client_ip.strip(), tunnel_token=issue_tunnel_token(client_ip.strip()) if tunnel_on else None
+    )
+    posture = devices.lookup(device_id)
+
+    results = []
+    targets = [policy.get_resource(resource_id)] if resource_id else policy.all_resources()
+    for resource in targets:
+        if resource is None:
+            continue
+        # Evaluated twice: with and without a second factor, so the answer
+        # shows whether MFA alone would unlock it.
+        for mfa in (False, True):
+            risk = assess(session=None, posture=posture, zone=zone, username=user.username)
+            ctx = RequestContext(
+                method=method.upper(),
+                path="/",
+                username=user.username,
+                groups=list(user.groups),
+                authenticated=True,
+                mfa_satisfied=mfa,
+                mfa_age_seconds=0.0 if mfa else 1e9,
+                risk=risk,
+                posture=posture,
+                zone=zone,
+            )
+            decision = policy.evaluate(resource, ctx)
+            results.append(
+                {
+                    "resource": resource.id,
+                    "sensitivity": resource.sensitivity,
+                    "mfa": mfa,
+                    "effect": decision.effect,
+                    "reason": decision.reason,
+                    "unmet": decision.unmet,
+                    "rule": decision.rule_id,
+                    "risk_score": risk.score,
+                    "risk_band": risk.band,
+                }
+            )
+
+    return {
+        "subject": user.public(),
+        "device": posture.as_dict(),
+        "network": zone.as_dict(),
+        "results": results,
+    }
+
+
+@app.get("/_aegis/policy")
 async def policy_dump():
     return {
         "resources": [r.as_dict() for r in policy.all_resources()],
@@ -413,12 +600,12 @@ async def policy_dump():
     }
 
 
-@app.get("/_ztap/audit")
+@app.get("/_aegis/audit")
 async def audit_feed(limit: int = 100, event: str | None = None):
     return {"stats": audit.stats(), "events": audit.recent(limit=limit, event_prefix=event)}
 
 
-@app.get("/_ztap/sessions")
+@app.get("/_aegis/sessions")
 async def list_sessions(request: Request):
     """Admin-only: enumerate live sessions. Guarded by the policy engine."""
     session = current_session(request)
@@ -427,7 +614,7 @@ async def list_sessions(request: Request):
         audit.record(
             "access.deny",
             subject=ctx.username or "anonymous",
-            resource="_ztap/sessions",
+            resource="_aegis/sessions",
             reason="requires platform-admins",
             client_ip=ctx.client_ip,
         )
@@ -435,7 +622,7 @@ async def list_sessions(request: Request):
     return {"sessions": [s.public() for s in sessions.active_sessions()]}
 
 
-@app.post("/_ztap/sessions/{sid_prefix}/revoke")
+@app.post("/_aegis/sessions/{sid_prefix}/revoke")
 async def revoke_session(request: Request, sid_prefix: str):
     session = current_session(request)
     ctx, _, _ = build_context(request, session=session, path="/sessions", method="POST")
@@ -452,7 +639,7 @@ async def revoke_session(request: Request, sid_prefix: str):
     return {"revoked": revoked}
 
 
-@app.get("/_ztap/dashboard", response_class=HTMLResponse)
+@app.get("/_aegis/dashboard", response_class=HTMLResponse)
 async def dashboard(request: Request):
     session = current_session(request)
     ctx, posture, risk = build_context(request, session=session, path="/")
@@ -460,22 +647,7 @@ async def dashboard(request: Request):
 
     access_rows = []
     for resource in policy.all_resources():
-        decision = policy.evaluate(
-            resource,
-            RequestContext(
-                method="GET",
-                path="/",
-                username=ctx.username,
-                groups=ctx.groups,
-                authenticated=ctx.authenticated,
-                mfa_satisfied=ctx.mfa_satisfied,
-                mfa_age_seconds=ctx.mfa_age_seconds,
-                risk=ctx.risk,
-                posture=ctx.posture,
-                client_ip=ctx.client_ip,
-                on_vpn=ctx.on_vpn,
-            ),
-        )
+        decision = policy.evaluate(resource, _ctx_for(ctx, method="GET", path="/"))
         access_rows.append({"resource": resource, "decision": decision})
 
     return templates.TemplateResponse(
@@ -487,27 +659,61 @@ async def dashboard(request: Request):
             "posture": posture,
             "risk": risk,
             "ctx": ctx,
+            "zone": ctx.zone,
             "access_rows": access_rows,
             "stats": audit.stats(),
             "events": audit.recent(limit=40),
             "all_devices": devices.all_devices(),
+            "all_zones": networks.all_zones(),
+            "all_users": identities.all_users(),
+            "overrides": devices.overrides_for(posture.device_id),
+            "overridable": OVERRIDABLE,
+            "tunnel_on": request.cookies.get("aegis_lab_tunnel", "") in {"1", "true", "on"},
         },
     )
 
 
-@app.post("/_ztap/simulate")
-async def simulate(request: Request, device_id: str = Form(""), lab_ip: str = Form("")):
-    """Lab control: switch the simulated device / source network on the fly."""
-    response = RedirectResponse("/_ztap/dashboard", status_code=303)
+@app.post("/_aegis/simulate")
+async def simulate(
+    request: Request,
+    device_id: str = Form(""),
+    lab_ip: str = Form(""),
+    lab_tunnel: str = Form(""),
+    ajax: str = Form(""),
+):
+    """Lab control: switch the simulated device / source network / tunnel state.
+
+    No re-authentication. The session is untouched; only the context it is
+    evaluated in changes, which is exactly what continuous verification means.
+    """
+    tunnel_on = lab_tunnel.strip().lower() in {"1", "true", "on", "yes"}
+    ip = lab_ip.strip()
+    zone = networks.resolve(ip, tunnel_token=issue_tunnel_token(ip) if tunnel_on else None)
+
+    if ajax:
+        response: Response = JSONResponse({"ok": True, "network": zone.as_dict()})
+    else:
+        response = RedirectResponse("/_aegis/dashboard", status_code=303)
+
     if device_id:
         response.set_cookie(settings.device_cookie, device_id, samesite="lax", path="/")
     else:
         response.delete_cookie(settings.device_cookie, path="/")
-    if lab_ip.strip():
-        response.set_cookie("ztap_lab_ip", lab_ip.strip(), samesite="lax", path="/")
+    if ip:
+        response.set_cookie("aegis_lab_ip", ip, samesite="lax", path="/")
     else:
-        response.delete_cookie("ztap_lab_ip", path="/")
-    audit.record("lab.context_changed", device_id=device_id or None, lab_ip=lab_ip or None)
+        response.delete_cookie("aegis_lab_ip", path="/")
+    response.set_cookie("aegis_lab_tunnel", "1" if tunnel_on else "0", samesite="lax", path="/")
+
+    audit.record(
+        "lab.context_changed",
+        device_id=device_id or None,
+        client_ip=ip or None,
+        zone=zone.zone.id,
+        zone_trust=zone.trust,
+        tunnel_verified=zone.tunnel_verified,
+        spoofed=zone.spoofed,
+    )
     return response
 
 
@@ -519,7 +725,7 @@ async def portal(request: Request):
     session = current_session(request)
     if not session:
         return RedirectResponse("/login", status_code=303)
-    return RedirectResponse("/_ztap/dashboard", status_code=303)
+    return RedirectResponse("/_aegis/dashboard", status_code=303)
 
 
 # --------------------------------------------------------------------------
@@ -543,7 +749,7 @@ async def proxy_request(request: Request, full_path: str):
     ctx, posture, risk = build_context(request, session=session, path=upstream_path)
 
     if session:
-        sessions.touch(session, ctx.client_ip)
+        sessions.touch(session, ctx.client_ip, ctx.zone.zone.id, ctx.zone.trust_level)
 
     decision = policy.evaluate(resource, ctx)
 
@@ -555,7 +761,10 @@ async def proxy_request(request: Request, full_path: str):
         "resource": decision.resource_id,
         "rule": decision.rule_id,
         "client_ip": ctx.client_ip,
+        "zone": ctx.zone.zone.id,
+        "zone_trust": ctx.zone.trust,
         "on_vpn": ctx.on_vpn,
+        "tunnel_spoofed": ctx.zone.spoofed,
         "device_id": posture.device_id,
         "device_compliant": posture.compliant,
         "mfa": ctx.mfa_satisfied,

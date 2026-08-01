@@ -1,5 +1,5 @@
 {
-  "uid": "ztap-overview",
+  "uid": "aegis-overview",
   "title": "Zero Trust - Access Decisions",
   "tags": ["security", "zero-trust"],
   "timezone": "browser",
@@ -31,17 +31,17 @@
         {
           "refId": "A",
           "legendFormat": "allowed",
-          "expr": "sum(count_over_time({job=\"ztap\", event=\"access.allow\"}[1m]))"
+          "expr": "sum(count_over_time({job=\"aegis\", event=\"access.allow\"}[1m]))"
         },
         {
           "refId": "B",
           "legendFormat": "denied",
-          "expr": "sum(count_over_time({job=\"ztap\", event=\"access.deny\"}[1m]))"
+          "expr": "sum(count_over_time({job=\"aegis\", event=\"access.deny\"}[1m]))"
         },
         {
           "refId": "C",
           "legendFormat": "step-up",
-          "expr": "sum(count_over_time({job=\"ztap\", event=\"access.step_up_required\"}[1m]))"
+          "expr": "sum(count_over_time({job=\"aegis\", event=\"access.step_up_required\"}[1m]))"
         }
       ]
     },
@@ -55,7 +55,7 @@
         {
           "refId": "A",
           "legendFormat": "{{rule}}",
-          "expr": "sum by (rule) (count_over_time({job=\"ztap\", event=\"access.deny\"}[$__range]))"
+          "expr": "sum by (rule) (count_over_time({job=\"aegis\", event=\"access.deny\"}[$__range]))"
         }
       ]
     },
@@ -80,7 +80,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(count_over_time({job=\"ztap\", event=~\"auth.login_failed|auth.mfa_failed\"}[$__range]))"
+          "expr": "sum(count_over_time({job=\"aegis\", event=~\"auth.login_failed|auth.mfa_failed\"}[$__range]))"
         }
       ]
     },
@@ -93,7 +93,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(count_over_time({job=\"ztap\", event=\"auth.account_locked\"}[$__range]))"
+          "expr": "sum(count_over_time({job=\"aegis\", event=\"auth.account_locked\"}[$__range]))"
         }
       ]
     },
@@ -107,7 +107,7 @@
         {
           "refId": "A",
           "legendFormat": "{{risk_band}}",
-          "expr": "sum by (risk_band) (count_over_time({job=\"ztap\", event=~\"access.*\"}[1m]))"
+          "expr": "sum by (risk_band) (count_over_time({job=\"aegis\", event=~\"access.*\"}[1m]))"
         }
       ]
     },
@@ -121,7 +121,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "{job=\"ztap\", event=~\"access.deny|access.step_up_required|auth.login_failed|auth.account_locked\"}"
+          "expr": "{job=\"aegis\", event=~\"access.deny|access.step_up_required|auth.login_failed|auth.account_locked\"}"
         }
       ]
     }

@@ -33,24 +33,58 @@ UPSTREAMS = [
     ("files", 9002),
     ("admin", 9003),
 ]
-PROXY_PORT = int(os.getenv("ZTAP_PORT", "8080"))
+PROXY_PORT = int(os.getenv("AEGIS_PORT", "8080"))
+
+
+# Children always write to the log file rather than inheriting our handles.
+# Launched from the Start Menu shortcut there is no console at all, and an
+# inherited invalid handle makes uvicorn die on startup with nothing to show
+# for it. A log file works identically in both modes and leaves something to
+# read afterwards.
+LOG_PATH = REPO_ROOT / "aegis.log"
+
+_log_handle = None
+
+
+def child_output():
+    global _log_handle
+    if _log_handle is None:
+        _log_handle = LOG_PATH.open("a", encoding="utf-8", buffering=1)
+    return _log_handle
+
+
+def emit(message: str) -> None:
+    child_output().write(message + "\n")
+    try:
+        if sys.stdout is not None:
+            print(message, flush=True)
+    except (OSError, ValueError):
+        pass  # no usable console; the log already has it
 
 
 def spawn(cmd: list[str], cwd: Path, env: dict[str, str]) -> subprocess.Popen:
     creationflags = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
-    return subprocess.Popen(cmd, cwd=str(cwd), env=env, creationflags=creationflags)
+    out = child_output()
+    return subprocess.Popen(
+        cmd,
+        cwd=str(cwd),
+        env=env,
+        creationflags=creationflags,
+        stdout=out,
+        stderr=subprocess.STDOUT,
+    )
 
 
 def main() -> int:
     if not (PROXY_DIR / "policies" / "identities.yaml").exists():
-        print("Identities not seeded yet. Run:  python scripts/seed_identities.py")
+        emit("Identities not seeded yet. Run:  python scripts/seed_identities.py")
         return 1
 
     procs: list[tuple[str, subprocess.Popen]] = []
 
-    print("=" * 68)
-    print("  Zero Trust Lab")
-    print("=" * 68)
+    emit("=" * 68)
+    emit("  AEGIS - Access Enforcement Gateway for Identity & Segmentation")
+    emit("=" * 68)
 
     for name, port in UPSTREAMS:
         env = {**os.environ, "SERVICE_NAME": name}
@@ -64,7 +98,7 @@ def main() -> int:
             env=env,
         )
         procs.append((f"upstream:{name}", proc))
-        print(f"  upstream {name:<9} -> http://127.0.0.1:{port}")
+        emit(f"  upstream {name:<9} -> http://127.0.0.1:{port}")
 
     time.sleep(1.5)
 
@@ -80,26 +114,26 @@ def main() -> int:
     )
     procs.append(("proxy", proxy))
 
-    print("-" * 68)
-    print(f"  PROXY      -> http://127.0.0.1:{PROXY_PORT}")
-    print(f"  Dashboard  -> http://127.0.0.1:{PROXY_PORT}/_ztap/dashboard")
-    print("-" * 68)
-    print("  Sign in with:  alice / Alice#Lab2026   (employees, platform-admins)")
-    print("                 bob   / Bob#Lab2026     (employees, records-team)")
-    print("                 carol / Carol#Lab2026   (contractors)")
-    print("                 dave  / Dave#Lab2026    (employees, no MFA enrolled)")
-    print("=" * 68)
-    print("  Ctrl+C to stop.\n")
+    emit("-" * 68)
+    emit(f"  PROXY      -> http://127.0.0.1:{PROXY_PORT}")
+    emit(f"  Dashboard  -> http://127.0.0.1:{PROXY_PORT}/_aegis/dashboard")
+    emit("-" * 68)
+    emit("  Sign in with:  alice / Alice#Lab2026   (employees, platform-admins)")
+    emit("                 bob   / Bob#Lab2026     (employees, records-team)")
+    emit("                 carol / Carol#Lab2026   (contractors)")
+    emit("                 dave  / Dave#Lab2026    (employees, no MFA enrolled)")
+    emit("=" * 68)
+    emit(f"  Log: {LOG_PATH}")
 
     try:
         while True:
             for name, proc in procs:
                 if proc.poll() is not None:
-                    print(f"[!] {name} exited with code {proc.returncode}")
+                    emit(f"[!] {name} exited with code {proc.returncode}")
                     raise KeyboardInterrupt
             time.sleep(0.7)
     except KeyboardInterrupt:
-        print("\nShutting down...")
+        emit("Shutting down...")
     finally:
         for name, proc in procs:
             if proc.poll() is None:
@@ -114,7 +148,7 @@ def main() -> int:
         for name, proc in procs:
             if proc.poll() is None:
                 proc.kill()
-        print("Stopped.")
+        emit("Stopped.")
     return 0
 
 

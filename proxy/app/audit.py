@@ -19,7 +19,7 @@ from .config import settings
 
 _lock = threading.Lock()
 
-# In-memory ring buffer powering the live dashboard at /_ztap/audit. The file
+# In-memory ring buffer powering the live dashboard at /_aegis/audit. The file
 # on disk remains the source of truth; this is only for the demo UI.
 _recent: Deque[dict[str, Any]] = deque(maxlen=500)
 
@@ -46,7 +46,7 @@ def record(event: str, **fields: Any) -> dict[str, Any]:
             with settings.audit_log_path.open("a", encoding="utf-8") as fh:
                 fh.write(line + "\n")
         except OSError as exc:  # never let audit failure take down the proxy
-            print(f"[ztap] audit write failed: {exc}", file=sys.stderr)
+            print(f"[aegis] audit write failed: {exc}", file=sys.stderr)
 
         if settings.audit_to_stdout:
             print(line, flush=True)
