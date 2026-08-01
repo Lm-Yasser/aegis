@@ -1,0 +1,39 @@
+[project]
+name = "aegis"
+version = "1.0.0"
+description = "Access Enforcement Gateway for Identity & Segmentation"
+requires-python = ">=3.11"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+extend-exclude = [".venv", "proxy/policies"]
+
+[tool.ruff.lint]
+select = [
+    "E",    # pycodestyle
+    "F",    # pyflakes
+    "I",    # import sorting
+    "UP",   # pyupgrade
+    "B",    # bugbear
+    "SIM",  # simplify
+    "DTZ",  # naive datetime misuse
+    "RUF",
+    "PLW",
+]
+ignore = [
+    "E501",  # line length is handled by the formatter, not the linter
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Business-hours policy windows and the off-hours risk signal are deliberately
+# evaluated in the operator's local timezone: "no admin access after 20:00"
+# means 20:00 where the team is, not UTC. DTZ005 would push these to aware
+# UTC datetimes, which is the wrong semantics here.
+"proxy/app/risk.py" = ["DTZ005"]
+"proxy/app/policy.py" = ["DTZ005"]
+"tests/run_scenarios.py" = ["DTZ005"]
+"tests/check_time_stability.py" = ["DTZ001"]
+"services/upstream.py" = ["DTZ005"]
+# Seed script must extend sys.path before importing from the proxy package.
+"scripts/seed_identities.py" = ["E402"]

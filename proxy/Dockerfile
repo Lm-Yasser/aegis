@@ -10,9 +10,18 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY app/ ./app/
 COPY templates/ ./templates/
-COPY policies/ ./policies/
 
-RUN chown -R aegis:aegis /app
+# policies/ is deliberately NOT copied: identities.yaml contains password
+# hashes and TOTP secrets. docker-compose mounts it read-only at runtime.
+# The empty directory keeps the path valid if the image is run without it.
+RUN mkdir -p /app/policies \
+ && mkdir -p /var/log/aegis \
+ && chown -R aegis:aegis /app /var/log/aegis
+
+# Docker seeds a fresh named volume from the image's directory, ownership
+# included, so the non-root user can write its audit log.
+VOLUME ["/var/log/aegis"]
+
 USER aegis
 
 EXPOSE 8080

@@ -1,0 +1,155 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  PYTHON_VERSION: "3.12"
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Policy behaviour, running the proxy natively
+  # ---------------------------------------------------------------------------
+  policy:
+    name: Lint and policy scenarios
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r proxy/requirements.txt ruff
+
+      - name: Lint
+        run: ruff check .
+
+      - name: Seed identities
+        run: python scripts/seed_identities.py
+
+      - name: Check decisions do not drift with the clock
+        run: python tests/check_time_stability.py
+
+      - name: Start the lab
+        env:
+          # Widened so the admin allow path is exercised whatever time CI runs.
+          AEGIS_ADMIN_HOURS: "00:00-23:59"
+        run: |
+          nohup python scripts/run_lab.py > /dev/null 2>&1 &
+          for _ in $(seq 1 40); do
+            if curl -sf http://127.0.0.1:8080/_aegis/health > /dev/null; then
+              echo "proxy is up"; exit 0
+            fi
+            sleep 1
+          done
+          echo "proxy did not start within 40s"; cat aegis.log; exit 1
+
+      - name: Authorization scenarios
+        run: python tests/run_scenarios.py
+
+      - name: Scenarios are repeatable
+        # Lockout and session state persist in memory, so a second pass proves
+        # no scenario leaves state that poisons the next run.
+        run: python tests/run_scenarios.py
+
+      - name: Proxy log
+        if: failure()
+        run: cat aegis.log || true
+
+  # ---------------------------------------------------------------------------
+  # The other half of the design: reachability, enforced by the network itself
+  # ---------------------------------------------------------------------------
+  segmentation:
+    name: Docker topology and segmentation
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+
+      - name: Install test dependencies
+        run: pip install httpx pyotp pyyaml
+
+      - name: Seed identities
+        # Mounted into the proxy container read-only; never baked into an image.
+        run: |
+          pip install -r proxy/requirements.txt
+          python scripts/seed_identities.py
+
+      - name: Write .env
+        run: |
+          {
+            echo "AEGIS_SECRET_KEY=$(openssl rand -base64 48 | tr -d '\n')"
+            echo "AEGIS_ADMIN_HOURS=00:00-23:59"
+            echo "AEGIS_REVEAL_TOTP=1"
+            echo "GRAFANA_PASSWORD=$(openssl rand -hex 16)"
+          } > .env
+
+      - name: Build and start the stack
+        run: docker compose up -d --build --wait --wait-timeout 180
+
+      - name: Show what is running
+        run: docker compose ps
+
+      - name: Segmentation checks
+        run: python tests/verify_segmentation.py
+
+      - name: Authorization scenarios against the containerized proxy
+        run: python tests/run_scenarios.py
+
+      - name: Observability profile
+        run: |
+          docker compose --profile observability up -d --wait --wait-timeout 180
+
+          # Loki sits on an `internal: true` network with no published port, so
+          # it is queried through Grafana's datasource proxy. That also proves
+          # the provisioned datasource uid actually resolves -- a silent
+          # mismatch there leaves every dashboard panel unbound.
+          source .env
+          AUTH="admin:${GRAFANA_PASSWORD}"
+          QUERY='sum(count_over_time({job="aegis"}[15m]))'
+
+          for attempt in $(seq 1 12); do
+            curl -sf -u "$AUTH" --get \
+              --data-urlencode "query=${QUERY}" \
+              "http://127.0.0.1:3000/api/datasources/proxy/uid/loki/loki/api/v1/query" \
+              -o /tmp/loki.json && break
+            echo "Grafana/Loki not ready yet (attempt ${attempt})"
+            sleep 5
+          done
+
+          cat /tmp/loki.json
+          python - <<'PY'
+          import json, sys
+          with open("/tmp/loki.json") as fh:
+              data = json.load(fh)
+          results = data.get("data", {}).get("result", [])
+          total = sum(float(r["value"][1]) for r in results) if results else 0
+          print(f"audit events reached Loki: {total:.0f}")
+          if total <= 0:
+              print("Promtail is not shipping the audit log, or Loki rejected it.")
+              sys.exit(1)
+          PY
+
+      - name: Container logs
+        if: failure()
+        run: docker compose logs --tail 120
+
+      - name: Tear down
+        if: always()
+        run: docker compose --profile observability --profile vpn down -v --remove-orphans

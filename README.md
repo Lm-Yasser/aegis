@@ -80,12 +80,16 @@ Stop it with `powershell -File scripts\aegis.ps1 -Stop`.
 
 ### Verify it actually works
 
+Three checks, all runnable locally and all run in CI:
+
 ```bash
-python tests/run_scenarios.py
+python tests/run_scenarios.py         # 24 end-to-end authorization scenarios
+python tests/check_time_stability.py  # decisions must not drift with the clock
+python tests/verify_segmentation.py   # network isolation (needs the stack up)
 ```
 
-24 end-to-end scenarios drive the proxy over HTTP and assert that each identity /
-device / network combination gets the decision the policy promises.
+The scenarios drive the proxy over HTTP and assert that each identity / device /
+network combination gets the decision the policy promises.
 
 ```
   PASS   3. Alice, password only -> file store          (step-up challenge)
@@ -98,6 +102,15 @@ device / network combination gets the decision the policy promises.
   ...
   24/24 scenarios behaved as the policy promises.
 ```
+
+The suite is deliberately re-runnable: lockout and session state live in memory,
+so a second pass immediately after the first proves no scenario leaves state
+that poisons the next. CI runs it twice for exactly that reason.
+
+`check_time_stability.py` walks all 1440 (subject × device × zone × MFA ×
+resource) combinations at every hour of the day and fails if any decision varies
+without a rule saying it should. It earned its keep — see
+[docs/architecture.md](docs/architecture.md#risk-scores-must-not-depend-on-the-clock).
 
 ---
 
@@ -224,10 +237,14 @@ proxy/
     devices.yaml    ← device inventory
     identities.yaml ← generated, gitignored
 services/         three protected upstream applications
-tests/            24 end-to-end authorization scenarios
+tests/
+  run_scenarios.py        24 end-to-end authorization scenarios
+  check_time_stability.py decisions must not drift with the clock
+  verify_segmentation.py  network isolation, against a live stack
 scripts/          launcher, Start Menu installer, identity seeder
 observability/    Loki, Promtail, Grafana provisioning
 docs/             architecture and threat model
+.github/workflows/ci.yml  lint, scenarios, Docker topology, segmentation
 ```
 
 ---
@@ -241,12 +258,15 @@ docs/             architecture and threat model
 | Three protected upstreams + identity injection | Implemented and verified |
 | Audit log (JSONL) + live dashboard | Implemented and verified |
 | Windows launcher and Start Menu integration | Implemented and verified |
-| Docker Compose segmentation | Written, **not yet run** — needs Docker Desktop |
+| Lint + time-stability checks | Clean, 1440 combinations stable |
+| CI pipeline (lint, scenarios, Docker, segmentation) | Written, **not yet run** — needs a first push to GitHub |
+| Docker Compose segmentation | Written, **not yet run** — needs Docker Desktop locally, or the CI job |
 | Grafana + Loki provisioning | Written, **not yet run** |
 | WireGuard transport | Written, **not yet run**. See [docs/architecture.md](docs/architecture.md) for the source-IP caveat |
 
-Everything above the Docker rows was executed and verified locally. The Docker
-rows are configuration that has not been started yet.
+Everything above the CI row was executed and verified locally. The rows below it
+are configuration that has not been started yet — the CI pipeline exists partly
+so the Docker half gets verified on a Linux runner rather than taken on trust.
 
 ---
 

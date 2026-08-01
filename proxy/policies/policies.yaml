@@ -124,7 +124,11 @@ rules:
     require:
       authenticated: true
       mfa: true
-      max_risk: 45
+      # 35, not 45. This store holds customer data, and a ceiling of 45 admits
+      # an unpatched endpoint (+15) sitting on the guest SSID (+25) whenever
+      # the request lands inside business hours. 35 makes the zone difference
+      # decisive instead of leaving it to a 5-point margin.
+      max_risk: 35
       device:
         known: true
         managed: true

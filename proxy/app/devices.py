@@ -9,7 +9,7 @@ unknown device is treated as unmanaged rather than being trusted by default.
 from __future__ import annotations
 
 import threading
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from typing import Any
 
 import yaml

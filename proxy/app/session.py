@@ -13,8 +13,8 @@ stateless JWT cannot:
 from __future__ import annotations
 
 import base64
-import hmac
 import hashlib
+import hmac
 import secrets
 import threading
 import time

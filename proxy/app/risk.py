@@ -8,7 +8,6 @@ or its device drops out of compliance, and policy reacts immediately.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
 from typing import Any
 
 from .config import settings
@@ -56,7 +55,6 @@ def assess(
     zone: ZoneMatch,
     username: str | None = None,
     recent_auth_failures: int = 0,
-    now: datetime | None = None,
 ) -> RiskAssessment:
     signals: list[RiskSignal] = []
 
@@ -140,9 +138,20 @@ def assess(
         )
 
     # -- Temporal ----------------------------------------------------------
-    moment = now or datetime.now()
-    if moment.hour < 7 or moment.hour >= 20:
-        add("off_hours", 10, f"Access at {moment.strftime('%H:%M')} is outside business hours")
+    # Deliberately absent: there is no `off_hours` risk signal.
+    #
+    # An earlier version added +10 outside business hours. That put a 10-point
+    # band of instability around *every* ceiling in the system: a rule with
+    # `max_risk: 70` silently became `max_risk: 60` at night, and combinations
+    # sitting inside that band flipped between allow and deny with the clock,
+    # without any rule saying so. tests/check_time_stability.py found 68 such
+    # combinations.
+    #
+    # Time-of-day is a policy dimension, not a property of the request's
+    # security context. It is expressed as an explicit `hours:` requirement on
+    # the rules that want it, where it is declared, auditable, and visible in
+    # the decision trace. The risk score measures device, network and session
+    # integrity -- things that are true regardless of what time it is.
 
     score = min(100, sum(s.weight for s in signals))
     return RiskAssessment(score=score, signals=signals)

@@ -67,6 +67,36 @@ This mirrors how BeyondCorp and Cloudflare Access behave, and it is why
 the engine has to distinguish "only MFA missing" from "MFA and three other
 things missing".
 
+### Risk scores must not depend on the clock
+
+An early version of `risk.py` added +10 to the score outside business hours. It
+seemed reasonable — access at 03:00 *is* more suspicious — and it was wrong.
+
+A risk score is compared against per-rule ceilings. Adding a time-varying term
+to the score therefore puts a 10-point band of instability around **every**
+ceiling in the system at once: a rule written as `max_risk: 70` silently behaves
+as `max_risk: 60` at night. Any subject whose score lands in that band flips
+between allow and deny depending on when the request arrives, and nothing in the
+policy file hints that it does.
+
+`tests/check_time_stability.py` evaluates all 1440 (subject × device × zone ×
+MFA × resource) combinations at each of the 24 hours and reports any whose
+decision is not constant. It found **68** such combinations, several sitting
+exactly on a ceiling.
+
+The fix was not to retune the thresholds — that would have left the same trap
+armed for the next policy edit. The signal was removed outright:
+
+> Time of day is a policy dimension, not a property of the request's security
+> context. It belongs in an explicit `hours:` requirement on the rules that want
+> it, where it is declared, auditable, and visible in the decision trace. The
+> risk score measures device, network and session integrity — things that are
+> true regardless of what time it is.
+
+The admin console still refuses overnight access, via `hours: "07:00-20:00"`.
+The check now reports exactly four time-varying decisions, all of them that rule,
+and fails CI if a fifth ever appears.
+
 ### Network zones, not a VPN boolean
 
 An early version had a single `ip_in_vpn()` predicate. It was too coarse: it made

@@ -17,10 +17,9 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "proxy"))
 
-import pyotp  # noqa: E402
-import yaml  # noqa: E402
-
-from app.identity import hash_password  # noqa: E402
+import pyotp
+import yaml
+from app.identity import hash_password
 
 POLICY_DIR = REPO_ROOT / "proxy" / "policies"
 
@@ -59,6 +58,17 @@ SEED_USERS = [
         "dave@lab.local",
         ["employees"],
         False,
+    ),
+    (
+        # Reserved for the brute-force scenario. Lockout state lives in memory
+        # for 300s, so attacking an account another scenario depends on makes
+        # the suite non-repeatable. This account is attacked and nothing else.
+        "frank",
+        "Frank#Lab2026",
+        "Frank Squalli",
+        "frank@lab.local",
+        ["employees"],
+        True,
     ),
 ]
 

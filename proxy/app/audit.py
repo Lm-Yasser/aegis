@@ -12,8 +12,8 @@ import sys
 import threading
 import time
 from collections import deque
-from datetime import datetime, timezone
-from typing import Any, Deque
+from datetime import UTC, datetime
+from typing import Any
 
 from .config import settings
 
@@ -21,11 +21,11 @@ _lock = threading.Lock()
 
 # In-memory ring buffer powering the live dashboard at /_aegis/audit. The file
 # on disk remains the source of truth; this is only for the demo UI.
-_recent: Deque[dict[str, Any]] = deque(maxlen=500)
+_recent: deque[dict[str, Any]] = deque(maxlen=500)
 
 
 def _now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+    return datetime.now(UTC).isoformat(timespec="milliseconds")
 
 
 def record(event: str, **fields: Any) -> dict[str, Any]:

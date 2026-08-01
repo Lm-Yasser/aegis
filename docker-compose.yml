@@ -59,6 +59,11 @@ services:
       AEGIS_REVEAL_TOTP: ${AEGIS_REVEAL_TOTP:-1}
     volumes:
       - audit-logs:/var/log/aegis
+      # Mounted rather than baked into the image: identities.yaml holds password
+      # hashes and TOTP secrets, which have no business in a distributable
+      # layer. It also means policy edits on the host hot-reload in the
+      # container with no rebuild.
+      - ./proxy/policies:/app/policies:ro
     ports:
       - "8080:8080"
     networks: [edge, seg-intranet, seg-files, seg-admin]

@@ -14,6 +14,7 @@ demoing policy behaviour quickly.
 
 from __future__ import annotations
 
+import functools
 import os
 import signal
 import subprocess
@@ -43,14 +44,10 @@ PROXY_PORT = int(os.getenv("AEGIS_PORT", "8080"))
 # read afterwards.
 LOG_PATH = REPO_ROOT / "aegis.log"
 
-_log_handle = None
-
-
+@functools.cache
 def child_output():
-    global _log_handle
-    if _log_handle is None:
-        _log_handle = LOG_PATH.open("a", encoding="utf-8", buffering=1)
-    return _log_handle
+    """Single append handle shared by every child, opened on first use."""
+    return LOG_PATH.open("a", encoding="utf-8", buffering=1)
 
 
 def emit(message: str) -> None:
@@ -135,7 +132,7 @@ def main() -> int:
     except KeyboardInterrupt:
         emit("Shutting down...")
     finally:
-        for name, proc in procs:
+        for _name, proc in procs:
             if proc.poll() is None:
                 try:
                     if os.name == "nt":
@@ -145,7 +142,7 @@ def main() -> int:
                 except OSError:
                     pass
         time.sleep(1.0)
-        for name, proc in procs:
+        for _name, proc in procs:
             if proc.poll() is None:
                 proc.kill()
         emit("Stopped.")

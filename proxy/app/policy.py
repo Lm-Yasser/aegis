@@ -19,9 +19,11 @@ import fnmatch
 import os
 import re
 import threading
+from collections.abc import Iterable
 from dataclasses import dataclass, field
-from datetime import datetime, time as dtime
-from typing import Any, Iterable
+from datetime import datetime
+from datetime import time as dtime
+from typing import Any
 
 import yaml
 
@@ -285,9 +287,7 @@ def _matches_subject(rule: Rule, ctx: RequestContext) -> bool:
     if users and (ctx.username or "").lower() in users:
         return True
     groups = {str(g).lower() for g in subjects.get("groups", []) or []}
-    if groups and groups.intersection({g.lower() for g in ctx.groups}):
-        return True
-    return False
+    return bool(groups and groups.intersection({g.lower() for g in ctx.groups}))
 
 
 def _matches_method(rule: Rule, method: str) -> bool:
@@ -386,10 +386,7 @@ class PolicyEngine:
         for resource in sorted(resources, key=lambda r: len(r.path_prefix), reverse=True):
             prefix = resource.path_prefix
             if prefix and prefix != "/" and (path == prefix or path.startswith(prefix + "/")):
-                if resource.strip_prefix:
-                    remainder = path[len(prefix) :] or "/"
-                else:
-                    remainder = path
+                remainder = (path[len(prefix) :] or "/") if resource.strip_prefix else path
                 return resource, remainder
 
         return None, path

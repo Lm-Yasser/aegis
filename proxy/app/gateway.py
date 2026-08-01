@@ -36,36 +36,48 @@ HOP_BY_HOP = {
 # client cannot forge its own identity claims.
 AEGIS_HEADER_PREFIX = "x-aegis-"
 
-_client: httpx.AsyncClient | None = None
+class _ClientHolder:
+    """Lazily-built shared client, so connections are pooled across requests."""
+
+    def __init__(self) -> None:
+        self.client: httpx.AsyncClient | None = None
+
+    def get(self) -> httpx.AsyncClient:
+        if self.client is None:
+            self.client = httpx.AsyncClient(
+                timeout=settings.upstream_timeout_seconds,
+                follow_redirects=False,
+            )
+        return self.client
+
+    async def close(self) -> None:
+        if self.client is not None:
+            await self.client.aclose()
+            self.client = None
+
+
+_holder = _ClientHolder()
 
 
 def get_client() -> httpx.AsyncClient:
-    global _client
-    if _client is None:
-        _client = httpx.AsyncClient(
-            timeout=settings.upstream_timeout_seconds,
-            follow_redirects=False,
-        )
-    return _client
+    return _holder.get()
 
 
 async def close_client() -> None:
-    global _client
-    if _client is not None:
-        await _client.aclose()
-        _client = None
+    await _holder.close()
 
 
 def _filter_request_headers(request: Request) -> dict[str, str]:
     headers: dict[str, str] = {}
-    for key, value in request.headers.items():
+    for key, raw_value in request.headers.items():
         lower = key.lower()
         if lower in HOP_BY_HOP:
             continue
         if lower.startswith(AEGIS_HEADER_PREFIX):
             continue  # never let a client assert its own identity
+        value = raw_value
         if lower == "cookie":
-            value = _strip_session_cookie(value)
+            value = _strip_session_cookie(raw_value)
             if not value:
                 continue
         headers[key] = value

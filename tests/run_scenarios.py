@@ -15,7 +15,8 @@ from __future__ import annotations
 import os
 import sys
 from dataclasses import dataclass
-from datetime import datetime, time as dtime
+from datetime import datetime
+from datetime import time as dtime
 from pathlib import Path
 
 import httpx
@@ -404,12 +405,20 @@ def run() -> int:
     guest.close()
 
     # -- 18. Brute force lockout -------------------------------------------
-    attacker = Actor("bob", "wrong-password", "BYOD-CAROL-01", INTERNET_IP)
+    # Targets `frank`, an account no other scenario touches. Lockout state
+    # lives in memory for 300s, so attacking a shared account would make the
+    # suite fail on any re-run inside that window.
+    attacker = Actor("frank", "wrong-password", "BYOD-CAROL-01", INTERNET_IP)
     for _ in range(6):
         attacker.login()
     locked = attacker.client.post(
         "/login",
-        data={"username": "bob", "password": "Bob#Lab2026", "device_id": "", "lab_ip": INTERNET_IP},
+        data={
+            "username": "frank",
+            "password": "Frank#Lab2026",
+            "device_id": "",
+            "lab_ip": INTERNET_IP,
+        },
     )
     check(
         "Six wrong passwords, then the correct one",

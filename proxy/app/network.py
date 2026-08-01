@@ -212,7 +212,7 @@ def issue_tunnel_token(client_ip: str) -> str:
 
     return hmac.new(
         settings.secret_key.encode("utf-8"),
-        f"tunnel:{client_ip}".encode("utf-8"),
+        f"tunnel:{client_ip}".encode(),
         hashlib.sha256,
     ).hexdigest()[:32]
 

@@ -1,0 +1,8 @@
+# Secrets must never enter the build context, let alone an image layer.
+policies/identities.yaml
+
+__pycache__/
+*.py[cod]
+*.log
+audit.log
+.pytest_cache/

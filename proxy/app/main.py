@@ -27,7 +27,7 @@ from .config import BASE_DIR, settings
 from .devices import OVERRIDABLE, devices
 from .identity import hash_password, identities, verify_password
 from .network import ZoneMatch, issue_tunnel_token, networks
-from .policy import ALLOW, DENY, STEP_UP, RequestContext, Resource, policy
+from .policy import ALLOW, STEP_UP, RequestContext, policy
 from .risk import assess
 from .session import Session, sessions, sign_sid
 
@@ -630,9 +630,10 @@ async def revoke_session(request: Request, sid_prefix: str):
         return JSONResponse({"error": "forbidden"}, status_code=403)
     revoked = 0
     for candidate in sessions.active_sessions():
-        if candidate.sid.startswith(sid_prefix):
-            if sessions.revoke(candidate.sid, reason=f"revoked_by:{ctx.username}"):
-                revoked += 1
+        if candidate.sid.startswith(sid_prefix) and sessions.revoke(
+            candidate.sid, reason=f"revoked_by:{ctx.username}"
+        ):
+            revoked += 1
     audit.record(
         "session.revoked", actor=ctx.username, target_prefix=sid_prefix, count=revoked
     )
