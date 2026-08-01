@@ -385,21 +385,89 @@ async def logout(request: Request):
 
 
 # --------------------------------------------------------------------------
+# Control-plane guards
+# --------------------------------------------------------------------------
+# The control plane is subject to the same rule as everything else: nothing is
+# readable or writable just because you can reach the port. These endpoints
+# expose the audit trail, the full ruleset, the device inventory and -- in the
+# case of /posture -- the ability to change the very attestations that
+# authorization decisions are made from. Leaving them open would contradict
+# the whole design.
+ADMIN_GROUP = "platform-admins"
+
+
+def guard(
+    request: Request, *, admin: bool, path: str
+) -> tuple[RequestContext | None, Response | None]:
+    """Return (context, None) when allowed, or (None, response) when refused."""
+    session = current_session(request)
+    ctx, _, _ = build_context(request, session=session, path=path, method=request.method)
+
+    if not ctx.authenticated:
+        audit.record(
+            "control.deny",
+            subject="anonymous",
+            endpoint=path,
+            reason="authentication required",
+            client_ip=ctx.client_ip,
+            zone=ctx.zone.zone.id,
+        )
+        return None, JSONResponse({"error": "authentication required"}, status_code=401)
+
+    if admin and ADMIN_GROUP not in ctx.groups:
+        audit.record(
+            "control.deny",
+            subject=ctx.username,
+            endpoint=path,
+            reason=f"requires {ADMIN_GROUP}",
+            groups=ctx.groups,
+            client_ip=ctx.client_ip,
+            zone=ctx.zone.zone.id,
+        )
+        return None, JSONResponse({"error": "forbidden"}, status_code=403)
+
+    return ctx, None
+
+
+# --------------------------------------------------------------------------
 # Control-plane endpoints
 # --------------------------------------------------------------------------
 @app.get("/_aegis/health")
 async def health():
+    """Deliberately public: this is a liveness probe for Docker and uptime
+    checks, so it must answer before anyone has authenticated. It reports only
+    that the proxy is up and how much policy it loaded. Anything revealing the
+    deployment's security posture lives behind /_aegis/diagnostics."""
     return {
         "status": "ok",
         "resources": len(policy.all_resources()),
         "rules": len(policy.all_rules()),
+    }
+
+
+@app.get("/_aegis/diagnostics")
+async def diagnostics(request: Request):
+    ctx, refused = guard(request, admin=True, path="/diagnostics")
+    if refused:
+        return refused
+    return {
         "active_sessions": len(sessions.active_sessions()),
         "dev_secret_in_use": settings.is_dev_secret,
+        "cookie_secure": settings.cookie_secure,
+        "lab_mode": LAB_MODE,
+        "policy_hot_reload": settings.policy_hot_reload,
+        "session_ttl_seconds": settings.session_ttl_seconds,
+        "reverify_interval_seconds": settings.reverify_interval_seconds,
+        "zones": [z.id for z in networks.all_zones()],
+        "requested_by": ctx.username,
     }
 
 
 @app.get("/_aegis/whoami")
 async def whoami(request: Request):
+    _ctx, refused = guard(request, admin=False, path="/whoami")
+    if refused:
+        return refused
     session = current_session(request)
     ctx, posture, risk = build_context(request, session=session, path="/")
     user = identities.get(session.username) if session else None
@@ -416,6 +484,9 @@ async def whoami(request: Request):
 @app.get("/_aegis/access")
 async def access_preview(request: Request):
     """What can the current subject reach right now, and why not otherwise."""
+    _ctx, refused = guard(request, admin=False, path="/access")
+    if refused:
+        return refused
     session = current_session(request)
     results = []
     for resource in policy.all_resources():
@@ -437,6 +508,9 @@ async def access_preview(request: Request):
 @app.get("/_aegis/state")
 async def live_state(request: Request):
     """Everything the dashboard needs, in one poll -- no page reload required."""
+    _ctx, refused = guard(request, admin=False, path="/state")
+    if refused:
+        return refused
     session = current_session(request)
     ctx, posture, risk = build_context(request, session=session, path="/", method="GET")
     user = identities.get(session.username) if session else None
@@ -472,7 +546,12 @@ async def live_state(request: Request):
 
 
 @app.get("/_aegis/zones")
-async def list_zones():
+async def list_zones(request: Request):
+    # The zone map is network topology: ranges, trust levels and which of them
+    # demand tunnel attestation. That is reconnaissance material.
+    _ctx, refused = guard(request, admin=True, path="/zones")
+    if refused:
+        return refused
     return {"zones": [z.as_dict() for z in networks.all_zones()]}
 
 
@@ -487,7 +566,15 @@ async def set_posture(
 
     Takes effect on the caller's very next request -- the point being that
     posture is re-read per request rather than cached at login.
+
+    Admin-only, and not merely for tidiness: posture is an *input* to every
+    authorization decision. An unauthenticated caller able to mark a device
+    compliant could unlock the file store from an unmanaged laptop, and one
+    able to set `quarantined` could lock any colleague out of everything.
     """
+    ctx, refused = guard(request, admin=True, path="/posture")
+    if refused:
+        return refused
     if attribute not in OVERRIDABLE:
         return JSONResponse(
             {"error": f"attribute must be one of {list(OVERRIDABLE)}"}, status_code=400
@@ -496,6 +583,7 @@ async def set_posture(
     devices.set_override(device_id, attribute, enabled)
     audit.record(
         "posture.changed",
+        actor=ctx.username,
         device_id=device_id,
         attribute=attribute,
         value=enabled,
@@ -505,9 +593,14 @@ async def set_posture(
 
 
 @app.post("/_aegis/posture/reset")
-async def reset_posture(device_id: str = Form("")):
+async def reset_posture(request: Request, device_id: str = Form("")):
+    ctx, refused = guard(request, admin=True, path="/posture/reset")
+    if refused:
+        return refused
     cleared = devices.clear_overrides(device_id or None)
-    audit.record("posture.reset", device_id=device_id or "*", cleared=cleared)
+    audit.record(
+        "posture.reset", actor=ctx.username, device_id=device_id or "*", cleared=cleared
+    )
     return {"cleared": cleared}
 
 
@@ -525,7 +618,14 @@ async def what_if(
 
     Answers "what would happen if Carol tried this from guest wifi?" without
     logging anyone out or mutating any state.
+
+    Admin-only: it evaluates policy for *other* subjects, so left open it would
+    let anyone enumerate which identity, device and network combinations unlock
+    each resource -- a map of the fastest way in.
     """
+    ctx, refused = guard(request, admin=True, path="/simulate/whatif")
+    if refused:
+        return refused
     user = identities.get(username)
     if not user:
         return JSONResponse({"error": f"unknown user '{username}'"}, status_code=404)
@@ -572,6 +672,13 @@ async def what_if(
                 }
             )
 
+    audit.record(
+        "simulation.run",
+        actor=ctx.username,
+        simulated_subject=user.username,
+        simulated_device=device_id or None,
+        simulated_zone=zone.zone.id,
+    )
     return {
         "subject": user.public(),
         "device": posture.as_dict(),
@@ -581,7 +688,13 @@ async def what_if(
 
 
 @app.get("/_aegis/policy")
-async def policy_dump():
+async def policy_dump(request: Request):
+    # The complete ruleset, including every risk ceiling and posture
+    # requirement: precisely the document an attacker would want in order to
+    # work out the cheapest context that gets through.
+    _ctx, refused = guard(request, admin=True, path="/policy")
+    if refused:
+        return refused
     return {
         "resources": [r.as_dict() for r in policy.all_resources()],
         "rules": [
@@ -601,33 +714,29 @@ async def policy_dump():
 
 
 @app.get("/_aegis/audit")
-async def audit_feed(limit: int = 100, event: str | None = None):
+async def audit_feed(request: Request, limit: int = 100, event: str | None = None):
+    # Everyone's decisions, not just the caller's: usernames, source addresses,
+    # device ids and session prefixes.
+    _ctx, refused = guard(request, admin=True, path="/audit")
+    if refused:
+        return refused
     return {"stats": audit.stats(), "events": audit.recent(limit=limit, event_prefix=event)}
 
 
 @app.get("/_aegis/sessions")
 async def list_sessions(request: Request):
-    """Admin-only: enumerate live sessions. Guarded by the policy engine."""
-    session = current_session(request)
-    ctx, _, _ = build_context(request, session=session, path="/sessions", method="GET")
-    if not ctx.authenticated or "platform-admins" not in ctx.groups:
-        audit.record(
-            "access.deny",
-            subject=ctx.username or "anonymous",
-            resource="_aegis/sessions",
-            reason="requires platform-admins",
-            client_ip=ctx.client_ip,
-        )
-        return JSONResponse({"error": "forbidden"}, status_code=403)
+    """Enumerate live sessions, including whose they are and where from."""
+    _ctx, refused = guard(request, admin=True, path="/sessions")
+    if refused:
+        return refused
     return {"sessions": [s.public() for s in sessions.active_sessions()]}
 
 
 @app.post("/_aegis/sessions/{sid_prefix}/revoke")
 async def revoke_session(request: Request, sid_prefix: str):
-    session = current_session(request)
-    ctx, _, _ = build_context(request, session=session, path="/sessions", method="POST")
-    if not ctx.authenticated or "platform-admins" not in ctx.groups:
-        return JSONResponse({"error": "forbidden"}, status_code=403)
+    ctx, refused = guard(request, admin=True, path="/sessions/revoke")
+    if refused:
+        return refused
     revoked = 0
     for candidate in sessions.active_sessions():
         if candidate.sid.startswith(sid_prefix) and sessions.revoke(
@@ -643,6 +752,8 @@ async def revoke_session(request: Request, sid_prefix: str):
 @app.get("/_aegis/dashboard", response_class=HTMLResponse)
 async def dashboard(request: Request):
     session = current_session(request)
+    if not session:
+        return RedirectResponse("/login?next=/_aegis/dashboard", status_code=303)
     ctx, posture, risk = build_context(request, session=session, path="/")
     user = identities.get(session.username) if session else None
 
@@ -669,6 +780,10 @@ async def dashboard(request: Request):
             "all_users": identities.all_users(),
             "overrides": devices.overrides_for(posture.device_id),
             "overridable": OVERRIDABLE,
+            # Drives what the page offers. The server enforces this
+            # independently -- the template only avoids showing controls that
+            # would come back 403.
+            "is_admin": ADMIN_GROUP in ctx.groups,
             "tunnel_on": request.cookies.get("aegis_lab_tunnel", "") in {"1", "true", "on"},
         },
     )
@@ -686,7 +801,13 @@ async def simulate(
 
     No re-authentication. The session is untouched; only the context it is
     evaluated in changes, which is exactly what continuous verification means.
+
+    Authenticated but not admin-only: this alters nothing beyond the caller's
+    own cookies, so it is theirs to change.
     """
+    _ctx, refused = guard(request, admin=False, path="/simulate")
+    if refused:
+        return refused
     tunnel_on = lab_tunnel.strip().lower() in {"1", "true", "on", "yes"}
     ip = lab_ip.strip()
     zone = networks.resolve(ip, tunnel_token=issue_tunnel_token(ip) if tunnel_on else None)

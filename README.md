@@ -72,6 +72,10 @@ Then open <http://127.0.0.1:8080>.
 | `bob` | `Bob#Lab2026` | employees, records-team | enrolled |
 | `carol` | `Carol#Lab2026` | contractors | enrolled |
 | `dave` | `Dave#Lab2026` | employees | **none enrolled** |
+| `frank` | `Frank#Lab2026` | employees | enrolled (reserved for the lockout test) |
+
+Sign in as `alice` for the admin view; as `bob` to see the same dashboard with
+every admin control absent.
 
 The MFA page shows the expected TOTP code, so no phone is needed. Set
 `AEGIS_REVEAL_TOTP=0` to hide it and enrol a real authenticator app.
@@ -83,7 +87,7 @@ Stop it with `powershell -File scripts\aegis.ps1 -Stop`.
 Three checks, all runnable locally and all run in CI:
 
 ```bash
-python tests/run_scenarios.py         # 24 end-to-end authorization scenarios
+python tests/run_scenarios.py         # 30 end-to-end authorization scenarios
 python tests/check_time_stability.py  # decisions must not drift with the clock
 python tests/verify_segmentation.py   # network isolation (needs the stack up)
 ```
@@ -99,8 +103,10 @@ network combination gets the decision the policy promises.
   PASS  19. VPN address with no tunnel attestation      (denied: spoofed claim)
   PASS  21. Valid credentials from a hostile range      (denied: zone)
   PASS  23. Bob from guest wifi -> file store           (denied: risk ceiling)
+  PASS  25. Anonymous rewrites device posture           (denied: 401)
+  PASS  27. Non-admin quarantines a colleague's device  (denied: 403)
   ...
-  24/24 scenarios behaved as the policy promises.
+  30/30 scenarios behaved as the policy promises.
 ```
 
 The suite is deliberately re-runnable: lockout and session state live in memory,
@@ -151,6 +157,15 @@ change mid-flight (+40, a hijack indicator), unregistered device (+35),
 device/owner mismatch (+30), zone trust dropping mid-session (+15 per level),
 unmanaged endpoint (+20), missing MFA (+20), unpatched (+15), plus the zone's own
 weight. Rules set risk ceilings per resource tier.
+
+### The control plane obeys its own rules
+The proxy's own endpoints are authorized like everything else. `/_aegis/posture`
+rewrites device attestations — an *input* to every decision — so it is
+admin-only; so are the audit feed, the ruleset, the zone map and the what-if
+simulator. Only the health probe is public, and it reports nothing but liveness.
+
+An authenticated, MFA-satisfied, low-risk employee still gets 403 from the admin
+endpoints. Authentication is not authorization.
 
 ### Live control centre
 The dashboard is not a read-only view. You can change network zone, device,
@@ -238,7 +253,7 @@ proxy/
     identities.yaml ← generated, gitignored
 services/         three protected upstream applications
 tests/
-  run_scenarios.py        24 end-to-end authorization scenarios
+  run_scenarios.py        30 end-to-end authorization scenarios
   check_time_stability.py decisions must not drift with the clock
   verify_segmentation.py  network isolation, against a live stack
 scripts/          launcher, Start Menu installer, identity seeder
@@ -253,7 +268,7 @@ docs/             architecture and threat model
 
 | Component | State |
 |---|---|
-| Policy engine, zones, risk, posture, sessions, auth | Implemented, 24/24 scenarios passing |
+| Policy engine, zones, risk, posture, sessions, auth | Implemented, 30/30 scenarios passing |
 | Live control centre and what-if simulator | Implemented and verified |
 | Three protected upstreams + identity injection | Implemented and verified |
 | Audit log (JSONL) + live dashboard | Implemented and verified |

@@ -118,6 +118,13 @@ class Actor:
     def whoami(self) -> dict:
         return self.client.get("/_aegis/whoami", headers=self._ctx_headers).json()
 
+    def control(self, endpoint: str, method: str = "GET", **data: str) -> int:
+        """Hit a control-plane endpoint; return the HTTP status."""
+        kwargs = {"headers": self._ctx_headers}
+        if data:
+            kwargs["data"] = data
+        return self.client.request(method, endpoint, **kwargs).status_code
+
     def close(self) -> None:
         self.client.close()
 
@@ -134,11 +141,19 @@ class Scenario:
         return self.actual == self.expected
 
 
-def admin_hours_window() -> tuple[dtime, dtime] | None:
-    """Read the live policy so expectations track configuration, not guesses."""
+def admin_hours_window(client: httpx.Client) -> tuple[dtime, dtime] | None:
+    """Read the live policy so expectations track configuration, not guesses.
+
+    Requires an authenticated admin client: the ruleset is not public, which is
+    itself asserted by the control-plane scenarios below.
+    """
     try:
-        data = httpx.get(f"{PROXY}/_aegis/policy", timeout=10.0).json()
-    except httpx.RequestError:
+        response = client.get("/_aegis/policy", timeout=10.0)
+        if response.status_code != 200:
+            print(f"{RED}  could not read policy: HTTP {response.status_code}{RESET}")
+            return None
+        data = response.json()
+    except (httpx.RequestError, ValueError):
         return None
     for rule in data.get("rules", []):
         window = (rule.get("require") or {}).get("hours")
@@ -153,8 +168,7 @@ def admin_hours_window() -> tuple[dtime, dtime] | None:
     return None
 
 
-def within_admin_hours() -> bool:
-    window = admin_hours_window()
+def within_admin_hours(window: tuple[dtime, dtime] | None) -> bool:
     if not window:
         return True
     start, end = window
@@ -170,8 +184,16 @@ def run() -> int:
         print("Start it first:  python scripts/run_lab.py")
         return 2
 
-    admin_open = within_admin_hours()
-    window = admin_hours_window()
+    # The ruleset is admin-only, so expectations are read through an
+    # authenticated admin session rather than guessed.
+    probe = Actor("alice", "Alice#Lab2026", "LAPTOP-ALICE-01", VPN_IP)
+    if not (probe.login() and probe.satisfy_mfa()):
+        print(f"{RED}Could not authenticate as alice to read the live policy.{RESET}")
+        return 2
+    window = admin_hours_window(probe.client)
+    probe.close()
+
+    admin_open = within_admin_hours(window)
     scenarios: list[Scenario] = []
 
     print("=" * 78)
@@ -404,7 +426,73 @@ def run() -> int:
     )
     guest.close()
 
-    # -- 18. Brute force lockout -------------------------------------------
+    # -- 18. The control plane obeys the same rules -------------------------
+    # The proxy's own endpoints expose the audit trail, the full ruleset and
+    # the ability to rewrite device posture -- the input authorization
+    # decisions are made from. They are not exempt from authorization just
+    # because they belong to the proxy.
+    anon_ctl = Actor("", "", "LAPTOP-ALICE-01", VPN_IP)
+    check(
+        "Anonymous reads the audit log",
+        "the decision trail is not world-readable",
+        401,
+        anon_ctl.control("/_aegis/audit"),
+    )
+    check(
+        "Anonymous rewrites device posture",
+        "posture feeds every decision, so forging it would unlock resources",
+        401,
+        anon_ctl.control(
+            "/_aegis/posture",
+            method="POST",
+            device_id="BYOD-CAROL-01",
+            attribute="managed",
+            value="1",
+        ),
+    )
+    anon_ctl.close()
+
+    # A valid, MFA-satisfied, low-risk non-admin still cannot reach admin
+    # endpoints. Authentication is not authorization.
+    non_admin = Actor("bob", "Bob#Lab2026", "LAPTOP-BOB-01", VPN_IP)
+    assert non_admin.login() and non_admin.satisfy_mfa()
+    check(
+        "Authenticated non-admin reads the audit log",
+        "authentication alone does not grant the control plane",
+        403,
+        non_admin.control("/_aegis/audit"),
+    )
+    check(
+        "Authenticated non-admin quarantines a colleague's device",
+        "denying colleagues access is an admin power",
+        403,
+        non_admin.control(
+            "/_aegis/posture",
+            method="POST",
+            device_id="LAPTOP-ALICE-01",
+            attribute="quarantined",
+            value="1",
+        ),
+    )
+    check(
+        "Authenticated non-admin reads their own context",
+        "your own session and risk are yours to see",
+        200,
+        non_admin.control("/_aegis/whoami"),
+    )
+    non_admin.close()
+
+    admin_ctl = Actor("alice", "Alice#Lab2026", "LAPTOP-ALICE-01", VPN_IP)
+    assert admin_ctl.login() and admin_ctl.satisfy_mfa()
+    check(
+        "Platform admin reads the audit log",
+        "the same endpoint, granted by group membership",
+        200,
+        admin_ctl.control("/_aegis/audit"),
+    )
+    admin_ctl.close()
+
+    # -- 19. Brute force lockout -------------------------------------------
     # Targets `frank`, an account no other scenario touches. Lockout state
     # lives in memory for 300s, so attacking a shared account would make the
     # suite fail on any re-run inside that window.

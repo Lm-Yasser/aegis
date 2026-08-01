@@ -67,6 +67,29 @@ This mirrors how BeyondCorp and Cloudflare Access behave, and it is why
 the engine has to distinguish "only MFA missing" from "MFA and three other
 things missing".
 
+### The control plane is not exempt
+
+An identity-aware proxy that authorizes every proxied request, then serves its
+own audit log and posture-mutation endpoints to anyone who can reach the port,
+has not implemented Zero Trust. It has implemented a perimeter with a hole in
+the middle.
+
+A single `guard(request, admin=..., path=...)` helper runs the same
+identity resolution as the data plane and returns 401 or 403 with an audited
+`control.deny` event. Applied consistently:
+
+| Endpoint | Access | Why |
+|---|---|---|
+| `/_aegis/health` | public | Liveness probe; must answer pre-auth. Reports only status and how much policy loaded |
+| `/_aegis/whoami`, `/access`, `/state`, `/simulate` | authenticated | Scoped to the caller's own session and context |
+| `/_aegis/audit`, `/policy`, `/zones`, `/sessions`, `/diagnostics` | admin | Everyone's decisions, the full ruleset, network topology |
+| `/_aegis/posture`, `/posture/reset` | admin | **Mutates an input to every authorization decision** |
+| `/_aegis/simulate/whatif` | admin | Evaluates policy for other subjects |
+
+The template hides controls a non-admin cannot use, but that is cosmetic — the
+server enforces this independently, and the scenarios assert the server side
+rather than the rendering.
+
 ### Risk scores must not depend on the clock
 
 An early version of `risk.py` added +10 to the score outside business hours. It

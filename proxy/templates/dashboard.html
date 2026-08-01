@@ -201,7 +201,20 @@
       <!-- Posture ---------------------------------------------------------->
       <div>
         <div class="section-label">Device posture &mdash; <span class="mono">{{ posture.device_id }}</span></div>
-        {% if posture.known %}
+        {% if not is_admin %}
+          <div class="note">
+            Posture is an input to every authorization decision, so changing it
+            requires <span class="mono">platform-admins</span>. Signed in as an
+            admin, this becomes a live MDM console.
+          </div>
+          <dl class="kv" style="margin-top:14px;">
+            {% for attr, on in [('managed', posture.managed), ('disk_encryption', posture.disk_encryption),
+                                 ('patched', posture.patched), ('edr', posture.edr)] %}
+              <dt class="mono">{{ attr }}</dt>
+              <dd><span class="badge {{ 'low' if on else 'high' }}">{{ 'yes' if on else 'no' }}</span></dd>
+            {% endfor %}
+          </dl>
+        {% elif posture.known %}
           <div class="grid" style="gap:11px;">
             {% for attr, on in [('managed', posture.managed), ('disk_encryption', posture.disk_encryption),
                                  ('patched', posture.patched), ('edr', posture.edr)] %}
@@ -233,6 +246,7 @@
     </div>
 
     <!-- What-if ------------------------------------------------------------->
+    {% if is_admin %}
     <div style="margin-top:22px; padding-top:20px; border-top:1px solid var(--border);">
       <div class="section-label">What-if simulator</div>
       <div class="sub" style="margin-bottom:12px;">
@@ -264,6 +278,7 @@
       </form>
       <div id="whatif-out" style="margin-top:14px;"></div>
     </div>
+    {% endif %}
   </div>
 
   <!-- Audit ---------------------------------------------------------------->

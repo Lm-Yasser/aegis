@@ -390,8 +390,13 @@ ul.clean li { margin: 4px 0; }
   </a>
   <nav>
     <a href="/_aegis/dashboard">Dashboard</a>
-    <a href="/_aegis/policy">Policy</a>
-    <a href="/_aegis/audit">Audit</a>
+    {% if is_admin %}
+      {# Admin-only endpoints. The server enforces this too; hiding the links
+         just avoids offering a click that comes back 403. #}
+      <a href="/_aegis/policy">Policy</a>
+      <a href="/_aegis/audit">Audit</a>
+      <a href="/_aegis/diagnostics">Diagnostics</a>
+    {% endif %}
     <a href="/logout" class="danger">Sign out</a>
   </nav>
 </header>

@@ -170,15 +170,38 @@ def main() -> int:
             "proxy answers on the host at :8080",
             f"resources={health.get('resources')} rules={health.get('rules')}",
         )
-        check(
-            not health.get("dev_secret_in_use", True),
-            "proxy is running with a real signing key",
-            "AEGIS_SECRET_KEY came through from .env"
-            if not health.get("dev_secret_in_use", True)
-            else "still on the built-in development key",
-        )
     except (urllib.error.URLError, OSError, ValueError) as exc:
         check(False, "proxy answers on the host at :8080", f"{type(exc).__name__}: {exc}")
+
+    # -- 6. The control plane is not open to the world -----------------------
+    print()
+    print(f"{DIM}  -- Control-plane endpoints require authentication --{RESET}")
+    for endpoint in ("/_aegis/audit", "/_aegis/policy", "/_aegis/zones", "/_aegis/sessions"):
+        status = None
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:8080{endpoint}", timeout=4) as response:
+                status = response.status
+        except urllib.error.HTTPError as exc:
+            status = exc.code
+        except (urllib.error.URLError, OSError) as exc:
+            status = f"{type(exc).__name__}"
+        check(
+            status in (401, 403),
+            f"anonymous GET {endpoint} is refused",
+            f"HTTP {status}" + ("" if status in (401, 403) else "  <-- exposed"),
+        )
+
+    # A real signing key is read from the container environment rather than
+    # published on a health endpoint, which has no business advertising it.
+    env_probe = compose("exec", "-T", "proxy", "printenv", "AEGIS_SECRET_KEY", timeout=25)
+    secret = (env_probe.stdout or "").strip()
+    check(
+        bool(secret) and secret != "dev-only-insecure-change-me",
+        "proxy is running with a real signing key",
+        "AEGIS_SECRET_KEY came through from .env"
+        if secret and secret != "dev-only-insecure-change-me"
+        else "still on the built-in development key",
+    )
 
     # -- Report ---------------------------------------------------------------
     print()

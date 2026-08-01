@@ -94,6 +94,27 @@ and cannot write to it, because writes demand full compliance.
 
 **Verified by scenarios 11 and 13.**
 
+### Tampering with the inputs to authorization
+The control plane is subject to the same rules as everything else. This is not
+housekeeping: `POST /_aegis/posture` rewrites device attestations, which are an
+*input* to every decision. Left open, an anonymous caller could mark an
+unmanaged laptop compliant and unlock the file store, or set `quarantined` on a
+colleague's device and lock them out of everything.
+
+The audit feed, the full ruleset, the zone map and the what-if simulator are
+admin-only for a related reason: together they describe exactly which identity,
+device and network combination is the cheapest way in.
+
+Only `/_aegis/health` is public, and it reports nothing beyond liveness and how
+many rules loaded — an orchestrator has to be able to probe it before anyone has
+authenticated. Anything describing the deployment's security posture sits behind
+`/_aegis/diagnostics`.
+
+Authentication is not authorization here either: a fully authenticated,
+MFA-satisfied, low-risk employee still gets 403 from the admin endpoints.
+
+**Verified by scenarios 18-22.**
+
 ### Identity spoofing via headers
 Every inbound `X-AEGIS-*` header is dropped before forwarding, so a client
 cannot assert its own identity, groups or risk score to an upstream.
