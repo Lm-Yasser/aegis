@@ -22,3 +22,6 @@ __pycache__/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Notes de travail locales
+CLAUDE.md
