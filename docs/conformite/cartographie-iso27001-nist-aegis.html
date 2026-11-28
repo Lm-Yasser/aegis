@@ -1,0 +1,70 @@
+<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>AEGIS — Cartographie ISO 27001:2022 / NIST CSF 2.0</title><style>@page { size: A4 landscape; margin: 12mm 13mm 11mm 13mm; }
+:root { --navy:#1f2a5a; --ok:#3d8b40; --part:#d98a1c; --gap:#b3261e; --mute:#5b6070; --line:#d9dce5; }
+* { box-sizing: border-box; }
+body { font-family: Helvetica, Arial, sans-serif; font-size: 8.9pt; line-height: 1.36; color:#16181d; margin:0; }
+h1 { font-size: 17pt; color: var(--navy); margin: 0 0 2px; }
+h2 { font-size: 12pt; color: var(--navy); margin: 14px 0 5px; padding-bottom: 2px; border-bottom: 1.5px solid var(--navy); }
+p { margin: 0 0 5px; } .sub { color: var(--mute); font-size: 9.6pt; margin-bottom: 8px; }
+.cols { display:flex; gap:14px; } .cols > div { flex:1; }
+.meta { width:100%; border-collapse: collapse; font-size: 8.6pt; }
+.meta td { padding: 2px 5px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.meta td:first-child { color: var(--mute); width: 26%; }
+.kpis { display:flex; gap:7px; margin: 0 0 6px; } .kpi { flex:1; border:1px solid var(--line); border-radius:4px; padding:5px 7px; }
+.kpi b { display:block; font-size: 15pt; } .kpi span { color: var(--mute); font-size: 8pt; }
+table.t { width:100%; border-collapse: collapse; font-size: 8pt; margin: 4px 0 6px; }
+table.t th { background: var(--navy); color:#fff; text-align:left; padding: 3px 4px; }
+table.t td { border-bottom: 1px solid var(--line); padding: 3px 4px; vertical-align: top; }
+table.t tr { page-break-inside: avoid; } td.id { white-space: nowrap; font-weight: bold; }
+.s { display:inline-block; padding: 1px 5px; border-radius: 3px; font-weight:bold; font-size: 7.4pt; color:#fff; white-space: nowrap; }
+.ok { background: var(--ok); } .part { background: var(--part); } .gap { background: var(--gap); }
+.small { font-size: 7.9pt; color: var(--mute); } .pb { page-break-before: always; }
+ul { margin: 2px 0 5px; padding-left: 15px; } li { margin-bottom: 2px; }</style></head><body>
+<h1>AEGIS — Cartographie ISO 27001:2022 / NIST CSF 2.0</h1><div class="sub">Correspondance entre les contrôles du proxy d&#x27;accès Zero Trust et les référentiels · Analyse d&#x27;écarts et recommandations</div>
+<div class="cols"><div><table class="meta">
+<tr><td>Auteur</td><td>Yasser Lmoudden — élève ingénieur Réseaux &amp; Télécoms, EMI</td></tr>
+<tr><td>Périmètre</td><td>Proxy d&#x27;accès Zero Trust : identité, MFA, posture du poste, zones réseau, score de risque, politique « refus par défaut », journal d&#x27;audit, segmentation (github.com/Lm-Yasser/aegis)</td></tr>
+<tr><td>Référentiels</td><td>ISO/IEC 27001:2022 — Annexe A (93 mesures, 4 thèmes) ; NIST Cybersecurity Framework 2.0 (fonctions GV, ID, PR, DE, RS, RC)</td></tr>
+<tr><td>Nature</td><td>Exercice d&#x27;analyse sur un environnement de laboratoire. Seules les mesures techniques sont évaluées ; les mesures organisationnelles d&#x27;un SMSI sont hors périmètre.</td></tr></table></div><div>
+<div class="kpis">
+<div class="kpi"><b style="color:var(--navy)">19</b><span>mesures de l'Annexe A évaluées</span></div>
+<div class="kpi"><b style="color:var(--ok)">12</b><span>couvertes</span></div>
+<div class="kpi"><b style="color:var(--part)">6</b><span>partiellement couvertes</span></div>
+<div class="kpi"><b style="color:var(--gap)">1</b><span>en écart</span></div></div>
+<p><b>Synthèse.</b> AEGIS est solide sur le <b>contrôle d'accès</b> (refus par défaut, MFA, moindre privilège, accès à privilèges sous conditions strictes), le <b>cloisonnement</b> et la <b>journalisation motivée</b> de chaque décision, le tout vérifié par des tests automatisés en intégration continue. Les écarts sont ceux que son propre modèle de menace assume : pas de TLS, identité du poste déclarative et changements de politique sans double validation.</p></div></div>
+<h2>1. Méthode</h2><p>Pour chaque mesure de l'Annexe A pertinente pour des contrôles techniques : sous-catégorie NIST CSF 2.0 équivalente, mise en œuvre réelle, <b>preuve</b> disponible et statut.</p>
+<p><span class="s ok">Couvert</span> en place et prouvé · <span class="s part">Partiel</span> en place mais incomplet ou non prouvé · <span class="s gap">Écart</span> absent. Pas de preuve, pas de « Couvert ».</p>
+<h2 class="pb">2. Tableau de correspondance</h2><table class="t">
+<tr><th style="width:5%">Annexe A</th><th style="width:13%">Mesure</th><th style="width:9%">NIST CSF 2.0</th><th style="width:43%">Mise en œuvre</th><th style="width:22%">Preuve</th><th style="width:8%">Statut</th></tr>
+<tr><td class="id">5.15</td><td>Contrôle d&#x27;accès</td><td>PR.AA-05</td><td>Politique YAML « refus par défaut » ; un refus explicite l&#x27;emporte sur toute autorisation ; règles par ressource et par méthode HTTP.</td><td>Scénarios d&#x27;autorisation automatisés (30).</td><td><span class="s ok">Couvert</span></td></tr>
+<tr><td class="id">5.16</td><td>Gestion des identités</td><td>PR.AA-01</td><td>Référentiel d&#x27;identités et de groupes généré par script, exclu du dépôt.</td><td>Script de génération ; .gitignore.</td><td><span class="s ok">Couvert</span></td></tr>
+<tr><td class="id">5.17</td><td>Informations d&#x27;authentification</td><td>PR.AA-01</td><td>Mots de passe hachés (scrypt) ; coût identique pour un compte inexistant, donc pas d&#x27;énumération par le temps de réponse.</td><td>Scénario de verrouillage ; revue du dépôt.</td><td><span class="s ok">Couvert</span></td></tr>
+<tr><td class="id">5.18</td><td>Droits d&#x27;accès</td><td>PR.AA-05</td><td>Droits attribués par groupe ; prestataires structurellement exclus de l&#x27;administration. Pas de revue périodique des droits.</td><td>Scénario « prestataire → console ».</td><td><span class="s part">Partiel</span></td></tr>
+<tr><td class="id">8.2</td><td>Droits d&#x27;accès à privilèges</td><td>PR.AA-05</td><td>Console d&#x27;administration : MFA de moins de 10 min, risque ≤ 25, poste conforme, VPN attesté, heures ouvrées — vérifiés à chaque requête.</td><td>Scénarios console d&#x27;administration.</td><td><span class="s ok">Couvert</span></td></tr>
+<tr><td class="id">8.5</td><td>Authentification sécurisée</td><td>PR.AA-03</td><td>MFA TOTP, ré-authentification forte (step-up), âge maximal du MFA, verrouillage après 5 échecs.</td><td>Scénarios MFA et verrouillage.</td><td><span class="s ok">Couvert</span></td></tr>
+<tr><td class="id">8.1</td><td>Terminaux utilisateurs</td><td>PR.PS</td><td>Posture (géré, chiffré, à jour) exigée selon la sensibilité ; quarantaine d&#x27;un poste en une modification. Identité du poste déclarative (falsifiable) et posture statique.</td><td>Scénarios poste non géré, non à jour, en quarantaine ; modèle de menace.</td><td><span class="s part">Partiel</span></td></tr>
+<tr><td class="id">8.20</td><td>Sécurité des réseaux</td><td>PR.IR-01</td><td>Zones réseau graduées ; position VPN prouvée par attestation signée ; réseaux hostiles refusés.</td><td>Scénarios VPN non attesté, réseau hostile, zones.</td><td><span class="s ok">Couvert</span></td></tr>
+<tr><td class="id">8.22</td><td>Cloisonnement des réseaux</td><td>PR.IR-01</td><td>Chaque service sur un réseau interne isolé, sans route entre segments ni sortie Internet.</td><td>Vérification de segmentation exécutée en intégration continue.</td><td><span class="s ok">Couvert</span></td></tr>
+<tr><td class="id">8.24</td><td>Utilisation de la cryptographie</td><td>PR.DS-02</td><td>Sessions et attestations signées (HMAC) ; pas de TLS dans le proxy ; même clé pour sessions et attestations.</td><td>Modèle de menace.</td><td><span class="s gap">Écart</span></td></tr>
+<tr><td class="id">8.15</td><td>Journalisation</td><td>PR.PS-04</td><td>Chaque décision journalisée en JSON avec son raisonnement ; envoi vers Loki. Copie locale modifiable en cas de compromission de l&#x27;hôte.</td><td>Profil d&#x27;observabilité vérifié en CI.</td><td><span class="s ok">Couvert</span></td></tr>
+<tr><td class="id">8.16</td><td>Activités de surveillance</td><td>DE.CM-01, DE.CM-03</td><td>Score de risque recalculé à chaque requête ; tableau de bord des décisions.</td><td>Tableau de bord ; scénarios.</td><td><span class="s ok">Couvert</span></td></tr>
+<tr><td class="id">8.17</td><td>Synchronisation des horloges</td><td>PR.PS-01</td><td>Non documentée, alors que la politique dépend de l&#x27;heure (fenêtre d&#x27;administration).</td><td>Test de stabilité temporelle (le score ne dépend pas de l&#x27;heure).</td><td><span class="s part">Partiel</span></td></tr>
+<tr><td class="id">8.29</td><td>Tests de sécurité</td><td>ID.IM-02</td><td>30 scénarios rejoués deux fois + test de stabilité temporelle, bloquants en intégration continue.</td><td>Pipeline CI.</td><td><span class="s ok">Couvert</span></td></tr>
+<tr><td class="id">8.9</td><td>Gestion de la configuration</td><td>PR.PS-01</td><td>Politique d&#x27;accès versionnée dans Git, rechargée à chaud.</td><td>Dépôt Git.</td><td><span class="s ok">Couvert</span></td></tr>
+<tr><td class="id">8.32</td><td>Gestion des changements</td><td>PR.PS-01</td><td>Changements testés en CI ; pas de double validation : un administrateur peut modifier seul la politique.</td><td>Modèle de menace.</td><td><span class="s part">Partiel</span></td></tr>
+<tr><td class="id">5.25</td><td>Évaluation des événements</td><td>DE.AE-02</td><td>Chaque refus est motivé par des signaux de risque détaillés.</td><td>Journal d&#x27;audit.</td><td><span class="s ok">Couvert</span></td></tr>
+<tr><td class="id">5.26</td><td>Réponse aux incidents</td><td>RS.MA-01</td><td>Confinement : un poste en quarantaine perd tout accès à la requête suivante. Pas de processus de réponse au-delà.</td><td>Scénario « poste en quarantaine ».</td><td><span class="s part">Partiel</span></td></tr>
+<tr><td class="id">8.8</td><td>Gestion des vulnérabilités techniques</td><td>ID.RA-01</td><td>Le niveau de correctifs du poste est un critère d&#x27;accès ; pas d&#x27;analyse de vulnérabilités du proxy lui-même.</td><td>Scénario « poste non à jour ».</td><td><span class="s part">Partiel</span></td></tr>
+</table><p class="small">Les correspondances NIST CSF 2.0 sont celles retenues par l'auteur ; plusieurs sous-catégories peuvent s'appliquer à une même mesure. À confronter aux textes officiels (ISO/IEC 27001:2022, NIST CSWP 29) dans une mission réelle.</p>
+<h2 class="pb">3. Analyse d'écarts</h2><table class="t"><tr><th style="width:4%">#</th><th style="width:26%">Écart</th><th style="width:9%">Mesure</th><th>Risque</th><th style="width:9%">Priorité</th></tr>
+<tr><td class="id">E1</td><td>Flux non chiffrés</td><td>8.24</td><td>Identifiants et cookies de session interceptables sans TLS en frontal ; une compromission du proxy livre à la fois la clé des sessions et celle des attestations.</td><td><span class="s gap">Haute</span></td></tr>
+<tr><td class="id">E2</td><td>Identité du poste falsifiable, posture statique</td><td>8.1</td><td>Un attaquant qui connaît l&#x27;identifiant d&#x27;un poste conforme l&#x27;imite et contourne toutes les exigences de posture.</td><td><span class="s gap">Haute</span></td></tr>
+<tr><td class="id">E3</td><td>Changements de politique sans double validation</td><td>8.32, 5.18</td><td>Un administrateur peut s&#x27;accorder des droits seul ; des droits obsolètes s&#x27;accumulent sans revue.</td><td><span class="s part">Moyenne</span></td></tr>
+<tr><td class="id">E4</td><td>Compteurs de verrouillage en mémoire, pas de limitation de débit</td><td>8.5</td><td>Un redémarrage du proxy remet à zéro le budget d&#x27;un attaquant ; pas de protection contre le déni de service.</td><td><span class="s part">Moyenne</span></td></tr>
+<tr><td class="id">E5</td><td>Intégrité du journal local et horloges</td><td>8.15, 8.17</td><td>Le journal local peut être modifié après compromission de l&#x27;hôte ; la fenêtre horaire d&#x27;administration dépend d&#x27;une horloge non contrôlée.</td><td><span class="s ok">Basse</span></td></tr>
+</table><h2>4. Recommandations</h2><table class="t"><tr><th style="width:4%">#</th><th style="width:22%">Recommandation</th><th style="width:8%">Écarts</th><th>Mise en œuvre proposée</th><th style="width:9%">Effort</th><th style="width:10%">Horizon</th></tr>
+<tr><td class="id">R1</td><td><b>Chiffrer les flux</b></td><td>E1</td><td>TLS en frontal (Caddy ou nginx), cookies Secure ; clé d&#x27;attestation distincte de la clé de session, avec rotation indépendante.</td><td>Faible</td><td>Immédiat</td></tr>
+<tr><td class="id">R2</td><td><b>Lier l&#x27;identité du poste à un certificat</b></td><td>E2</td><td>Certificats clients mTLS émis par le MDM (clé non exportable) ; posture rafraîchie depuis l&#x27;API du MDM avec expiration des attestations.</td><td>Élevé</td><td>30 – 90 jours</td></tr>
+<tr><td class="id">R3</td><td><b>Encadrer les changements</b></td><td>E3</td><td>Politique dans Git avec commits signés et relecture obligatoire (quatre yeux) ; revue trimestrielle des groupes et des droits.</td><td>Faible</td><td>0 – 30 jours</td></tr>
+<tr><td class="id">R4</td><td><b>Rendre le verrouillage persistant</b></td><td>E4</td><td>Compteurs dans Redis ; limitation de débit en frontal.</td><td>Moyen</td><td>30 – 90 jours</td></tr>
+<tr><td class="id">R5</td><td><b>Fiabiliser la preuve</b></td><td>E5</td><td>Loki comme source de vérité du journal (copie locale = tampon) ; synchronisation NTP documentée.</td><td>Faible</td><td>0 – 30 jours</td></tr>
+</table><h2>5. Limites</h2><ul><li>Environnement de laboratoire, sans données réelles ; identités et postes fictifs.</li><li>Dix-neuf mesures techniques de l&#x27;Annexe A évaluées sur 93 ; une certification exigerait aussi le système de management (clauses 4 à 10).</li><li>Les statuts reflètent l&#x27;état documenté et prouvé à la date de l&#x27;analyse ; ils ne constituent pas une attestation de conformité.</li></ul></body></html>

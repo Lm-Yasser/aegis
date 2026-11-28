@@ -289,6 +289,7 @@ so the Docker half gets verified on a Linux runner rather than taken on trust.
 
 - [docs/architecture.md](docs/architecture.md) — request lifecycle, design decisions, trade-offs
 - [docs/threat-model.md](docs/threat-model.md) — what this defends against, and what it does not
+- [docs/conformite/AEGIS-cartographie-ISO27001-NIST.pdf](docs/conformite/AEGIS-cartographie-ISO27001-NIST.pdf) — mapping of the controls to ISO/IEC 27001:2022 Annex A and NIST CSF 2.0, gap analysis and recommendations (French)
 
 ## Not production software
 
